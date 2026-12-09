@@ -10,8 +10,10 @@ import type { Emit, Hop, RefusalReason } from "./events.js";
 import { authorization, parseL402, type L402Scheme } from "./l402.js";
 import { LndError, type FetchLike, type LndClient } from "./lnd.js";
 
-/** An invoice must stay payable at least this long after we decide to pay it. */
-const EXPIRY_MARGIN_MS = 30_000;
+/** By default an invoice must stay payable this long after we decide to pay it. */
+export const DEFAULT_EXPIRY_MARGIN_MS = 30_000;
+
+const NO_PATH = new Set(["FAILURE_REASON_NO_ROUTE", "FAILURE_REASON_INSUFFICIENT_BALANCE"]);
 
 export type BuyResult =
   | { ok: true; status: number; body: unknown; paidSat: number; feeSat: number; cached: boolean }
@@ -27,6 +29,8 @@ export type BuyerOptions = {
   emit: Emit;
   feeLimitSat: number;
   paymentTimeoutSeconds: number;
+  /** How long an invoice must still be payable when we decide to pay it. */
+  expiryMarginMs?: number;
   now?: () => number;
 };
 
@@ -34,9 +38,11 @@ export class Buyer {
   /** Paid tokens per URL, so a repeat call does not pay twice. */
   private readonly tokens = new Map<string, Token>();
   private readonly now: () => number;
+  private readonly expiryMarginMs: number;
 
   constructor(private readonly o: BuyerOptions) {
     this.now = o.now ?? Date.now;
+    this.expiryMarginMs = o.expiryMarginMs ?? DEFAULT_EXPIRY_MARGIN_MS;
   }
 
   private refuse(reason: RefusalReason, detail?: unknown): BuyResult {
@@ -80,8 +86,12 @@ export class Buyer {
     return { ok: true, status, body, paidSat, feeSat, cached };
   }
 
-  async buy(url: string, maxSats: number): Promise<BuyResult> {
-    const { emit, lnd, budget } = this.o;
+  /**
+   * Buys `url`, spending from `budget` when given (one question's own budget)
+   * and from the constructor's otherwise. The token cache spans both.
+   */
+  async buy(url: string, maxSats: number, budget: Budget = this.o.budget): Promise<BuyResult> {
+    const { emit, lnd } = this.o;
     const cached = this.tokens.get(url);
     emit({ type: "request", url });
 
@@ -117,8 +127,12 @@ export class Buyer {
 
     if (inv.amountSat <= 0) return this.refuse("amountless_invoice", { paymentHash: inv.paymentHash });
     const leftMs = expiresAtMs - this.now();
-    if (leftMs < EXPIRY_MARGIN_MS) {
-      return this.refuse("invoice_expired", { expiresAt: new Date(expiresAtMs).toISOString(), secondsLeft: Math.floor(leftMs / 1000) });
+    if (leftMs < this.expiryMarginMs) {
+      return this.refuse("invoice_expired", {
+        expiresAt: new Date(expiresAtMs).toISOString(),
+        secondsLeft: Math.floor(leftMs / 1000),
+        marginSeconds: Math.ceil(this.expiryMarginMs / 1000),
+      });
     }
 
     const feeLimitSat = this.o.feeLimitSat;
@@ -141,7 +155,9 @@ export class Buyer {
       return this.refuse("payment_failed", { error: String(err), outcomeUnknown: !known });
     }
     if (payment.status === "FAILED") {
-      const reason = payment.failureReason === "FAILURE_REASON_NO_ROUTE" ? "no_route" : "payment_failed";
+      // Both mean no path can carry the amount: LND reports INSUFFICIENT_BALANCE
+      // when alice's own outbound liquidity is short, before any HTLC is sent.
+      const reason = NO_PATH.has(payment.failureReason) ? "no_route" : "payment_failed";
       return this.refuse(reason, { failureReason: payment.failureReason });
     }
 

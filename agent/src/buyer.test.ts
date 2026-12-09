@@ -35,7 +35,9 @@ const paid: Payment = {
   ],
 };
 
-function setup(o: { seller?: Seller; invoice?: DecodedInvoice; pay?: () => Promise<Payment>; budget?: number } = {}) {
+function setup(
+  o: { seller?: Seller; invoice?: DecodedInvoice; pay?: () => Promise<Payment>; budget?: number; expiryMarginMs?: number } = {},
+) {
   const events: AgentEvent[] = [];
   const counts = { seller: 0, pay: 0 };
   const seller = o.seller ?? payWall;
@@ -59,6 +61,7 @@ function setup(o: { seller?: Seller; invoice?: DecodedInvoice; pay?: () => Promi
     emit: (e) => events.push(e),
     feeLimitSat: 10,
     paymentTimeoutSeconds: 30,
+    expiryMarginMs: o.expiryMarginMs,
     now: () => NOW,
   });
   return { buyer, events, counts, budget, types: () => events.map((e) => e.type) };
@@ -96,6 +99,18 @@ describe("Buyer.buy: paying", () => {
     expect(t.budget.spentSat).toBe(101);
   });
 
+  it("spends from a per-call budget when given, keeping one token cache", async () => {
+    const t = setup();
+    const first = new Budget(1000);
+    await t.buyer.buy(URL, 200, first);
+    expect(first.spentSat).toBe(101);
+    expect(t.budget.spentSat).toBe(0);
+
+    const second = new Budget(1000);
+    expect(await t.buyer.buy(URL, 200, second)).toMatchObject({ ok: true, cached: true });
+    expect(second.spentSat).toBe(0);
+    expect(t.counts.pay).toBe(1);
+  });
 });
 
 describe("Buyer.buy: refusals", () => {
@@ -139,6 +154,16 @@ describe("Buyer.buy: refusals", () => {
     expect((await edge.buyer.buy(URL, 200)).ok).toBe(true);
   });
 
+  it("invoice_expired: a margin longer than the invoice's whole lifetime refuses a fresh invoice", async () => {
+    const t = setup({ invoice: invoice({ timestamp: NOW / 1000, expiry: 3600 }), expiryMarginMs: 3601_000 });
+    expect((await refusedWith(t)).event).toEqual({
+      type: "refused",
+      reason: "invoice_expired",
+      detail: { expiresAt: new Date(NOW + 3600_000).toISOString(), secondsLeft: 3600, marginSeconds: 3601 },
+    });
+    expect(t.counts.pay).toBe(0);
+  });
+
   it("over_max_sats: price plus fee limit above the call's ceiling", async () => {
     const t = setup();
     const { event } = await refusedWith(t, 109);
@@ -162,6 +187,16 @@ describe("Buyer.buy: refusals", () => {
       type: "refused",
       reason: "no_route",
       detail: { failureReason: "FAILURE_REASON_NO_ROUTE" },
+    });
+    expect(t.budget.spentSat).toBe(0);
+  });
+
+  it("no_route: alice's own outbound liquidity is short (INSUFFICIENT_BALANCE), the LND reason kept", async () => {
+    const t = setup({ pay: async () => ({ status: "FAILED", failureReason: "FAILURE_REASON_INSUFFICIENT_BALANCE" }) });
+    expect((await refusedWith(t)).event).toEqual({
+      type: "refused",
+      reason: "no_route",
+      detail: { failureReason: "FAILURE_REASON_INSUFFICIENT_BALANCE" },
     });
     expect(t.budget.spentSat).toBe(0);
   });
