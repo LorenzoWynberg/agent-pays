@@ -1,0 +1,10 @@
+{
+  "integrationBranch": "main",
+  "sharedResources": [
+    {
+      "resource": "the regtest demo stack (bitcoind, three LND nodes, Aperture, the Go paid API) on fixed host ports, run by docker compose for the e2e test",
+      "isolatedBy": null
+    }
+  ],
+  "briefConventions": "The repo starts empty: the first slice creates the gate (one `make gate` running the Go and TypeScript checks and unit tests, no Docker) and the e2e target (`make e2e`, needs the regtest stack). Until then there is no gate to run; the next setup reconcile declares gate, preflight, install and targetedTest from what that slice wrote. Unit tests never need a running Lightning network; only `make e2e` touches the shared regtest stack, so never run it in two worktrees at once. Regtest only: no mainnet config anywhere."
+}
