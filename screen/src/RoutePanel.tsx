@@ -1,4 +1,5 @@
 import type { Hop } from "agent/events";
+import { num as fmt } from "./format";
 import { DEMO_ROUTE, drawRoute } from "./route";
 
 const W = 1000;
@@ -14,8 +15,6 @@ type Props = {
   /** The last attempt was refused for lack of a route. */
   blocked: boolean;
 };
-
-const fmt = (n: number) => n.toLocaleString("en-US");
 
 export function RoutePanel({ route, paidCount, blocked }: Props) {
   const paid = route !== undefined;

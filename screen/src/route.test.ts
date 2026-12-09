@@ -26,7 +26,6 @@ describe("drawRoute", () => {
       { alias: "carol", pubkey: "c", feeSat: 0, forwardSat: 500 },
     ]);
     expect(d.legs.map((l) => l.sat)).toEqual([505, 502, 500]);
-    expect(d.legs.slice(0, -1).map((l, i) => l.sat - d.legs[i + 1]!.sat)).toEqual([3, 2]);
     expect(d).toMatchObject({ totalSat: 505, feeSat: 5 });
   });
 

@@ -10,7 +10,7 @@ export type Station = { alias: string; role: "payer" | "router" | "payee"; feeSa
 export type Leg = { from: string; to: string; sat: number };
 export type RouteDrawing = { stations: Station[]; legs: Leg[]; totalSat: number; feeSat: number };
 
-export const PAYER = "alice";
+const PAYER = "alice";
 
 /** The demo network before any payment: alice pays carol through bob. */
 export const DEMO_ROUTE: Hop[] = [
@@ -18,9 +18,9 @@ export const DEMO_ROUTE: Hop[] = [
   { alias: "carol", pubkey: "", feeSat: 0, forwardSat: 0 },
 ];
 
-export function drawRoute(route: Hop[], payer = PAYER): RouteDrawing {
+export function drawRoute(route: Hop[]): RouteDrawing {
   const stations: Station[] = [
-    { alias: payer, role: "payer", feeSat: 0 },
+    { alias: PAYER, role: "payer", feeSat: 0 },
     ...route.map((h, i): Station => ({ alias: h.alias, role: i === route.length - 1 ? "payee" : "router", feeSat: h.feeSat })),
   ];
   const legs = route.map((h, i): Leg => ({ from: stations[i]!.alias, to: h.alias, sat: h.forwardSat + h.feeSat }));

@@ -1,6 +1,7 @@
-// A small client for the parts of LND's REST API the agent uses, all of them
-// within alice's pay-only macaroon: DecodePayReq, SendPaymentV2 and
-// GetNodeInfo. The macaroon travels hex-encoded in `Grpc-Metadata-macaroon`.
+// A small client for the parts of LND's REST API the agent uses. Paying runs
+// on alice's pay-only macaroon (DecodePayReq, SendPaymentV2, GetNodeInfo);
+// the screen's balances on a second client with her read-only macaroon
+// (ChannelBalance). The macaroon travels hex-encoded in `Grpc-Metadata-macaroon`.
 
 export type FetchLike = (
   url: string,
@@ -15,6 +16,14 @@ export type DecodedInvoice = {
   timestamp: number;
   /** Seconds after `timestamp` the invoice stays payable. */
   expiry: number;
+};
+
+/** alice's side and the far side of her channels, in sat. */
+export type Balances = {
+  /** What alice can still send. */
+  localSat: number;
+  /** What alice can receive. */
+  remoteSat: number;
 };
 
 type PaymentHop = { pubkey: string; feeSat: number; forwardSat: number };
@@ -68,6 +77,13 @@ export class LndClient {
       timestamp: num(d.timestamp),
       expiry: num(d.expiry),
     };
+  }
+
+  /** Needs a macaroon with read access (the read-only one), not the pay-only one. */
+  async channelBalances(): Promise<Balances> {
+    type Amount = { sat?: string } | undefined;
+    const d = (await this.getJson("/v1/balance/channels")) as { local_balance?: Amount; remote_balance?: Amount };
+    return { localSat: num(d.local_balance?.sat), remoteSat: num(d.remote_balance?.sat) };
   }
 
   /** The node's alias, or null when the graph does not know it. */

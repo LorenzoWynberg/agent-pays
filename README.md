@@ -14,6 +14,8 @@ make demo        # the network, the agent server and the screen; open http://127
 
 Type a question and watch the agent work: it hits the 402, decodes the invoice, pays through bob hop by hop, gets the preimage, retries and gets the data, one card per step with a line saying what just happened. The payment path shows the amount on each hop and bob's fee; the side panel shows the run's budget and alice's channel balances. The break-it buttons run three real purchases the agent must refuse: a 50 sat budget against the 500 sat report, an expiry margin longer than any invoice lives, and a 250,000 sat API (`/v1/bulk`) bigger than alice's channel. Ctrl-C stops the agent and the screen; `make down` stops the network.
 
+Two things reset with `make down && make up`: Aperture reads its prices only at start, so run it once after pulling a change to `network/aperture.yaml` (such as `/v1/bulk`); and Aperture rate-limits unpaid requests (about ten in a burst, then one per five minutes), so a long session can end in a "Rate limited" card.
+
 Without an Anthropic key the agent skips the model and runs its scripted path (buy the snapshot, then the report) and says so on the first card. To let the model reason about the question, put a key in `agent/.env.local`:
 
 ```sh

@@ -1,4 +1,4 @@
-import type { BreakCase } from "agent/runs";
+import type { BreakCase } from "agent/break";
 
 export const BREAK_BUTTONS: Record<BreakCase, { label: string; what: string }> = {
   tiny_budget: { label: "Shrink the budget", what: "A 50 sat budget against the 500 sat report." },

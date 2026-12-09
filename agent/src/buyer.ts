@@ -11,9 +11,9 @@ import { authorization, parseL402, type L402Scheme } from "./l402.js";
 import { LndError, type FetchLike, type LndClient } from "./lnd.js";
 
 /** By default an invoice must stay payable this long after we decide to pay it. */
-export const DEFAULT_EXPIRY_MARGIN_MS = 30_000;
+const DEFAULT_EXPIRY_MARGIN_MS = 30_000;
 
-const NO_PATH = new Set(["FAILURE_REASON_NO_ROUTE", "FAILURE_REASON_INSUFFICIENT_BALANCE"]);
+const NO_ROUTE_FAILURES = new Set(["FAILURE_REASON_NO_ROUTE", "FAILURE_REASON_INSUFFICIENT_BALANCE"]);
 
 export type BuyResult =
   | { ok: true; status: number; body: unknown; paidSat: number; feeSat: number; cached: boolean }
@@ -157,7 +157,7 @@ export class Buyer {
     if (payment.status === "FAILED") {
       // Both mean no path can carry the amount: LND reports INSUFFICIENT_BALANCE
       // when alice's own outbound liquidity is short, before any HTLC is sent.
-      const reason = NO_PATH.has(payment.failureReason) ? "no_route" : "payment_failed";
+      const reason = NO_ROUTE_FAILURES.has(payment.failureReason) ? "no_route" : "payment_failed";
       return this.refuse(reason, { failureReason: payment.failureReason });
     }
 

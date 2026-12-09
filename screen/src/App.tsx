@@ -1,28 +1,12 @@
-import type { AgentEvent } from "agent/events";
 import { type FormEvent, useMemo, useState } from "react";
 import { BreakPanel } from "./BreakPanel";
 import { RoutePanel } from "./RoutePanel";
+import { routeOf } from "./run";
 import { Timeline } from "./Timeline";
 import { useAgent } from "./useAgent";
 import { Wallet } from "./Wallet";
 
 const FIRST_QUESTION = "What's the BTC price and the block height?";
-
-/** The last payment of the run, how many there were, and whether the last try found no route. */
-function routeOf(events: AgentEvent[]) {
-  let route;
-  let paidCount = 0;
-  let blocked = false;
-  for (const e of events) {
-    if (e.type === "paid") {
-      route = e.route;
-      paidCount++;
-      blocked = false;
-    }
-    if (e.type === "refused") blocked = e.reason === "no_route";
-  }
-  return { route, paidCount, blocked };
-}
 
 export function App() {
   const { events, connected, running, balances, error, start } = useAgent();

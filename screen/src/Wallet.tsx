@@ -1,17 +1,7 @@
 import type { AgentEvent } from "agent/events";
-import type { Balances } from "./useAgent";
-
-const fmt = (n: number) => n.toLocaleString("en-US");
-
-/** Spent and left for the current run, from its `paid` events and, once it lands, its `answer`. */
-export function budgetOf(events: AgentEvent[]): { spentSat: number; totalSat?: number } {
-  let spentSat = 0;
-  for (const e of events) {
-    if (e.type === "paid") spentSat += e.amountSat + e.feeSat;
-    if (e.type === "answer") return { spentSat: e.spentSat, totalSat: e.spentSat + e.budgetLeftSat };
-  }
-  return { spentSat };
-}
+import type { Balances } from "agent/lnd";
+import { num as fmt } from "./format";
+import { budgetOf } from "./run";
 
 export function Wallet({ events, balances }: { events: AgentEvent[]; balances: Balances | null }) {
   const { spentSat, totalSat } = budgetOf(events);

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { Budget } from "./budget.js";
 import type { BuyResult } from "./buyer.js";
 import type { AgentEvent, Emit } from "./events.js";
-import { BREAK_CASES, createRuns, type BuyerLike, type RunsDeps } from "./runs.js";
+import { BREAK_CASES } from "./break.js";
+import { createRuns, type BuyerLike, type RunsDeps } from "./runs.js";
 
 const APERTURE = "http://aperture:8081";
 const PRICES: Record<string, number> = { "/v1/snapshot": 100, "/v1/report": 500, "/v1/bulk": 250_000 };
@@ -59,16 +60,7 @@ describe("ask: no model key", () => {
 });
 
 describe("ask: one budget per question", () => {
-  it("starts the second question from a full budget, and a repeat URL is free from the token cache", async () => {
-    const t = setup();
-    await t.runs.ask("first", t.emit);
-    await t.runs.ask("second", t.emit);
-    expect(t.answers().map((a) => (a as { spentSat: number }).spentSat)).toEqual([602, 0]);
-    expect(t.answers()[1]).toMatchObject({ budgetLeftSat: 1000 });
-    expect(t.log.built).toHaveLength(1); // one buyer, one token cache, for every question
-  });
-
-  it("hands the model path the question's own budget", async () => {
+  it("gives each question a fresh budget, the model path included, from one shared buyer", async () => {
     const budgets: Budget[] = [];
     const t = setup({
       llm: async (_q, o) => {
@@ -78,20 +70,24 @@ describe("ask: one budget per question", () => {
     });
     await t.runs.ask("a", t.emit);
     await t.runs.ask("b", t.emit);
-    expect(budgets.map((b) => b.spentSat)).toEqual([501, 0]);
-    expect(budgets[0]).not.toBe(budgets[1]);
+    expect(budgets.map((b) => [b.spentSat, b.leftSat])).toEqual([
+      [501, 499],
+      [0, 1000], // the second question starts full; the shared buyer's cache serves the repeat
+    ]);
+    expect(t.log.built).toHaveLength(1);
+  });
+
+  it("ends a run that throws with an answer, so the screen stops waiting", async () => {
+    const t = setup({ llm: async () => Promise.reject(new Error("model down")) });
+    await expect(t.runs.ask("a", t.emit)).rejects.toThrow("model down");
+    expect(t.answers()).toEqual([{ type: "answer", text: "Run failed: model down", spentSat: 0, budgetLeftSat: 1000 }]);
   });
 });
 
 describe("breakIt", () => {
-  const run = async (c: (typeof BREAK_CASES)[number]) => {
-    const t = setup();
-    await t.runs.breakIt(c, t.emit);
-    return t;
-  };
-
   it("tiny_budget: the 500 sat report against 50 sat is over_budget, nothing spent", async () => {
-    const t = await run("tiny_budget");
+    const t = setup();
+    await t.runs.breakIt("tiny_budget", t.emit);
     expect(t.events.find((e) => e.type === "refused")).toMatchObject({
       reason: "over_budget",
       detail: { amountSat: 500, limitSat: 50 },
@@ -99,23 +95,17 @@ describe("breakIt", () => {
     expect(t.answers()[0]).toMatchObject({ spentSat: 0, budgetLeftSat: 50 });
   });
 
-  it("strict_expiry: a fresh buyer demanding a year of time-to-expiry", async () => {
-    const t = await run("strict_expiry");
-    expect(t.log.built.at(-1)!.expiryMarginMs).toBe(365 * 24 * 3600 * 1000);
-    expect(t.events.find((e) => e.type === "request")).toEqual({ type: "request", url: `${APERTURE}/v1/snapshot` });
-  });
-
-  it("over_liquidity: a budget and ceiling big enough that only the network can refuse /v1/bulk", async () => {
-    const t = await run("over_liquidity");
-    expect(t.events.find((e) => e.type === "request")).toEqual({ type: "request", url: `${APERTURE}/v1/bulk` });
-    expect(t.events.some((e) => e.type === "refused")).toBe(false); // the stub network pays; the real one cannot
-  });
-
-  it("each case starts with what it is doing and ends with an answer, from a buyer with no token cache", async () => {
+  it("each case says what it does, buys through a fresh buyer with no token cache, and ends with an answer", async () => {
     const t = setup();
     for (const c of BREAK_CASES) await t.runs.breakIt(c, t.emit);
     expect(t.events.filter((e) => e.type === "thinking")).toHaveLength(BREAK_CASES.length);
     expect(t.answers()).toHaveLength(BREAK_CASES.length);
     expect(t.log.built).toHaveLength(1 + BREAK_CASES.length); // the shared buyer plus one per case
+    expect(t.log.built.map((b) => b.expiryMarginMs)).toEqual([undefined, undefined, 365 * 24 * 3600 * 1000, undefined]);
+    expect(t.events.filter((e) => e.type === "request").map((e) => new URL((e as { url: string }).url).pathname)).toEqual([
+      "/v1/report",
+      "/v1/snapshot",
+      "/v1/bulk",
+    ]);
   });
 });

@@ -4,6 +4,7 @@
 // with the real numbers from its detail.
 
 import type { AgentEvent, RefusalReason } from "agent/events";
+import { sat } from "./format";
 
 /** The visual language: what kind of step this was. */
 export type Tone = "reason" | "step" | "paid" | "refused" | "data" | "answer";
@@ -24,7 +25,6 @@ export type CardContext = {
   now?: number;
 };
 
-const sat = (n: number) => `${n.toLocaleString("en-US")} sat`;
 const short = (hex: string, keep = 10) => (hex.length > keep * 2 + 1 ? `${hex.slice(0, keep)}…${hex.slice(-keep)}` : hex);
 const pathOf = (url: string) => {
   try {
@@ -82,9 +82,9 @@ export const REFUSALS: Record<RefusalReason, RefusalCopy> = {
   no_route: (d, ctx) => ({
     title: "No route can carry it",
     line:
-      ctx.invoiceSat !== undefined && ctx.aliceLocalSat !== undefined
+      ctx.invoiceSat !== undefined && ctx.aliceLocalSat !== undefined && ctx.invoiceSat > ctx.aliceLocalSat
         ? `The invoice asks ${sat(ctx.invoiceSat)}, and alice's channel can send at most ${sat(ctx.aliceLocalSat)}. No path can carry that much, so nothing was paid.`
-        : "No path through the network has enough liquidity to carry this payment, so nothing was paid.",
+        : "No path through the network could carry this payment, so nothing was paid.",
     facts: str(d, "failureReason") ? [{ label: "LND says", value: str(d, "failureReason")!, hex: true }] : [],
   }),
   payment_failed: (d) => ({

@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./events": "./src/events.ts",
-    "./runs": "./src/runs.ts"
+    "./break": "./src/break.ts",
+    "./lnd": "./src/lnd.ts"
   },
   "scripts": {
     "start": "tsx src/cli.ts",

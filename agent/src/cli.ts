@@ -8,7 +8,6 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Agent, fetch as undiciFetch } from "undici";
-import { aliceBalances } from "./balances.js";
 import { Budget } from "./budget.js";
 import { Buyer } from "./buyer.js";
 import { loadConfig, type Config } from "./config.js";
@@ -24,8 +23,8 @@ function aliceFetch(cfg: Config): FetchLike {
   return (url, init) => undiciFetch(url, { ...init, dispatcher }) as unknown as Promise<Response>;
 }
 
-function lndClient(cfg: Config): LndClient {
-  const macaroonHex = readFileSync(cfg.alicePayMacaroon).toString("hex");
+function lndClient(cfg: Config, macaroonPath: string): LndClient {
+  const macaroonHex = readFileSync(macaroonPath).toString("hex");
   return new LndClient(cfg.aliceRestUrl, macaroonHex, aliceFetch(cfg));
 }
 
@@ -45,7 +44,7 @@ const printEvent: Emit = (e: AgentEvent) => process.stdout.write(JSON.stringify(
 
 async function scripted(cfg: Config, urls: string[], maxSats: number): Promise<number> {
   const budget = new Budget(cfg.budgetSat);
-  const buyer = newBuyer(cfg, lndClient(cfg), { emit: printEvent, budget });
+  const buyer = newBuyer(cfg, lndClient(cfg, cfg.alicePayMacaroon), { emit: printEvent, budget });
   const refused = await scriptedRun(urls.length ? urls : SCRIPTED_PATHS, {
     apertureUrl: cfg.apertureUrl,
     maxSats,
@@ -59,10 +58,13 @@ async function scripted(cfg: Config, urls: string[], maxSats: number): Promise<n
 
 function balancesReader(cfg: Config) {
   const path = cfg.aliceReadonlyMacaroon;
-  if (!path) return async () => Promise.reject(new Error("ALICE_READONLY_MACAROON is not set: run `make up`"));
-  const macaroonHex = readFileSync(path).toString("hex");
-  const fetch = aliceFetch(cfg);
-  return () => aliceBalances(cfg.aliceRestUrl, macaroonHex, fetch);
+  if (!path) {
+    return async () => {
+      throw new Error("ALICE_READONLY_MACAROON is not set: run `make up`");
+    };
+  }
+  const readonly = lndClient(cfg, path);
+  return () => readonly.channelBalances();
 }
 
 async function main(): Promise<number> {
@@ -79,7 +81,7 @@ async function main(): Promise<number> {
   if (!Number.isInteger(maxSats) || maxSats <= 0) throw new Error(`--max-sats must be a positive integer, got "${values["max-sats"]}"`);
   if (values.scripted) return scripted(cfg, positionals, maxSats);
 
-  const lnd = lndClient(cfg);
+  const lnd = lndClient(cfg, cfg.alicePayMacaroon);
   const key = cfg.anthropicApiKey;
   const client = key ? new Anthropic({ apiKey: key }) : undefined;
   const runs = createRuns({

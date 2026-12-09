@@ -1,7 +1,7 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Emit } from "./events.js";
-import type { BreakCase } from "./runs.js";
+import type { BreakCase } from "./break.js";
 import { createEventServer, type Handlers } from "./server.js";
 
 let close: (() => Promise<void>) | undefined;
@@ -58,11 +58,18 @@ describe("POST /break", () => {
     expect(s.calls.breaks).toEqual([]);
   });
 
-  it("shares the one-run-at-a-time lock with /ask", async () => {
-    const s = await serve();
+  it("shares the one-run-at-a-time lock with /ask, and releases it when the run ends, even by throwing", async () => {
+    let fail = false;
+    const s = await serve({ ask: async () => (fail ? Promise.reject(new Error("boom")) : undefined) });
     expect((await s.post("/break", { case: "strict_expiry" })).status).toBe(202);
     expect((await s.post("/ask", { question: "price?" })).status).toBe(409);
     expect((await s.post("/break", { case: "over_liquidity" })).status).toBe(409);
+    s.release();
+    await new Promise((r) => setTimeout(r, 10));
+    fail = true;
+    expect((await s.post("/ask", { question: "price?" })).status).toBe(202);
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await s.post("/ask", { question: "again?" })).status).toBe(202);
   });
 });
 

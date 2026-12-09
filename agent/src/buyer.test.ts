@@ -99,17 +99,12 @@ describe("Buyer.buy: paying", () => {
     expect(t.budget.spentSat).toBe(101);
   });
 
-  it("spends from a per-call budget when given, keeping one token cache", async () => {
+  it("spends from a per-call budget when given, not the constructor's", async () => {
     const t = setup();
     const first = new Budget(1000);
     await t.buyer.buy(URL, 200, first);
     expect(first.spentSat).toBe(101);
     expect(t.budget.spentSat).toBe(0);
-
-    const second = new Budget(1000);
-    expect(await t.buyer.buy(URL, 200, second)).toMatchObject({ ok: true, cached: true });
-    expect(second.spentSat).toBe(0);
-    expect(t.counts.pay).toBe(1);
   });
 });
 

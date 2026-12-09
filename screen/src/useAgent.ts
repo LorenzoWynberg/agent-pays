@@ -3,10 +3,9 @@
 // does not replay, so the stream is opened on mount, before any run starts.
 
 import type { AgentEvent } from "agent/events";
-import type { BreakCase } from "agent/runs";
+import type { BreakCase } from "agent/break";
+import type { Balances } from "agent/lnd";
 import { useCallback, useEffect, useState } from "react";
-
-export type Balances = { node: "alice"; localSat: number; remoteSat: number };
 
 export type Start = { kind: "ask"; question: string } | { kind: "break"; case: BreakCase };
 
@@ -28,10 +27,16 @@ export function useAgent() {
 
   useEffect(() => {
     let live = true;
-    const refresh = () => readBalances().then((b) => live && setBalances(b));
+    // A failed refresh keeps the last balances rather than blanking them.
+    const refresh = () => readBalances().then((b) => live && b && setBalances(b));
     refresh();
     const source = new EventSource("/events");
-    source.onopen = () => setConnected(true);
+    source.onopen = () => {
+      setConnected(true);
+      // The server does not replay: after a reconnect a run's answer may be
+      // lost, so stop waiting for it (a new run still gets 409 while one runs).
+      setRunning(false);
+    };
     source.onerror = () => setConnected(false);
     source.onmessage = (msg: MessageEvent<string>) => {
       const event = JSON.parse(msg.data) as AgentEvent;

@@ -8,7 +8,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AgentEvent, Emit } from "./events.js";
-import { BREAK_CASES, isBreakCase, type BreakCase } from "./runs.js";
+import { BREAK_CASES, isBreakCase, type BreakCase } from "./break.js";
 
 export type Run = (question: string, emit: Emit) => Promise<unknown>;
 
@@ -39,7 +39,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return body;
 }
 
-export function createEventServer(h: Handlers, log: (msg: string) => void = () => {}): Server {
+export function createEventServer(handlers: Handlers, log: (msg: string) => void = () => {}): Server {
   const clients = new Set<ServerResponse>();
   let running = false;
 
@@ -92,7 +92,7 @@ export function createEventServer(h: Handlers, log: (msg: string) => void = () =
       if (typeof question !== "string" || !question.trim()) {
         return json(res, 400, { error: "question must be a non-empty string" });
       }
-      return start(res, () => h.ask(question, broadcast));
+      return start(res, () => handlers.ask(question, broadcast));
     }
 
     if (req.method === "POST" && path === "/break") {
@@ -103,12 +103,12 @@ export function createEventServer(h: Handlers, log: (msg: string) => void = () =
         return json(res, 400, { error: 'body must be JSON: {"case": "…"}' });
       }
       if (!isBreakCase(c)) return json(res, 400, { error: `case must be one of ${BREAK_CASES.join(", ")}` });
-      return start(res, () => h.breakIt(c, broadcast));
+      return start(res, () => handlers.breakIt(c, broadcast));
     }
 
     if (req.method === "GET" && path === "/balances") {
       try {
-        return json(res, 200, await h.balances());
+        return json(res, 200, await handlers.balances());
       } catch (err) {
         return json(res, 503, { error: err instanceof Error ? err.message : String(err) });
       }

@@ -5,19 +5,16 @@
 // path. Each break-it case is a real purchase through a fresh buyer (no token
 // cache) set up so that it must be refused.
 
+import type { BreakCase } from "./break.js";
 import { Budget } from "./budget.js";
-import type { BuyResult } from "./buyer.js";
+import type { Buyer, BuyResult } from "./buyer.js";
 import type { Emit } from "./events.js";
-
-export const BREAK_CASES = ["tiny_budget", "strict_expiry", "over_liquidity"] as const;
-export type BreakCase = (typeof BREAK_CASES)[number];
-export const isBreakCase = (v: unknown): v is BreakCase => (BREAK_CASES as readonly unknown[]).includes(v);
 
 type BreakPlan = { path: string; budgetSat: number; maxSats: number; expiryMarginMs?: number; why: string };
 
 const YEAR_MS = 365 * 24 * 3600 * 1000;
 
-export const BREAK_PLANS: Record<BreakCase, BreakPlan> = {
+const BREAK_PLANS: Record<BreakCase, BreakPlan> = {
   tiny_budget: {
     path: "/v1/report",
     budgetSat: 50,
@@ -42,7 +39,7 @@ export const BREAK_PLANS: Record<BreakCase, BreakPlan> = {
 /** The paths a question buys when no model is available. */
 export const SCRIPTED_PATHS = ["/v1/snapshot", "/v1/report"];
 
-export type BuyerLike = { buy(url: string, maxSats: number, budget?: Budget): Promise<BuyResult> };
+export type BuyerLike = Pick<Buyer, "buy">;
 
 export type RunsDeps = {
   apertureUrl: string;
@@ -93,11 +90,11 @@ function snapshotFacts(body: unknown): string[] {
   return [`BTC/USD ${b.btc_usd.toLocaleString("en-US")} at block ${b.block_height}`];
 }
 
-export function createRuns(d: RunsDeps) {
+export function createRuns(deps: RunsDeps) {
   // One buyer for every question; its events go to the current run.
   // Safe because the server allows one run at a time.
   let emitTo: Emit = () => {};
-  const shared = d.newBuyer({ emit: (e) => emitTo(e) });
+  const shared = deps.newBuyer({ emit: (e) => emitTo(e) });
 
   const failed = (emit: Emit, budget: Budget, err: unknown) => {
     const text = `Run failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -106,15 +103,15 @@ export function createRuns(d: RunsDeps) {
 
   async function ask(question: string, emit: Emit): Promise<unknown> {
     emitTo = emit;
-    const budget = new Budget(d.budgetSat);
+    const budget = new Budget(deps.budgetSat);
     const buy: BuyerLike["buy"] = (url, maxSats, b = budget) => shared.buy(url, maxSats, b);
     try {
-      if (d.llm) return await d.llm(question, { budget, buy, emit });
+      if (deps.llm) return await deps.llm(question, { budget, buy, emit });
       emit({
         type: "thinking",
         text: "No model key is set (ANTHROPIC_API_KEY), so the agent skips reasoning about the question and runs its scripted path: buy the snapshot, then the report.",
       });
-      return await scriptedRun(SCRIPTED_PATHS, { apertureUrl: d.apertureUrl, maxSats: d.maxSats, budget, buy, emit, log: d.log });
+      return await scriptedRun(SCRIPTED_PATHS, { apertureUrl: deps.apertureUrl, maxSats: deps.maxSats, budget, buy, emit, log: deps.log });
     } catch (err) {
       failed(emit, budget, err);
       throw err;
@@ -126,8 +123,8 @@ export function createRuns(d: RunsDeps) {
     const budget = new Budget(plan.budgetSat);
     emit({ type: "thinking", text: plan.why });
     try {
-      const buyer = d.newBuyer({ emit, expiryMarginMs: plan.expiryMarginMs });
-      const result = await buyer.buy(d.apertureUrl + plan.path, plan.maxSats, budget);
+      const buyer = deps.newBuyer({ emit, expiryMarginMs: plan.expiryMarginMs });
+      const result = await buyer.buy(deps.apertureUrl + plan.path, plan.maxSats, budget);
       const text = result.ok
         ? "The purchase went through, so this case did not break anything."
         : `The agent refused to pay (${result.reason}) and stopped, having spent ${budget.spentSat} sat.`;

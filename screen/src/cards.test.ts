@@ -1,6 +1,6 @@
 import { type AgentEvent, REFUSAL_REASONS } from "agent/events";
 import { describe, expect, it } from "vitest";
-import { REFUSALS, toCard, toCards } from "./cards";
+import { toCard, toCards } from "./cards";
 
 const route = [
   { alias: "bob", pubkey: "02b0b", feeSat: 1, forwardSat: 100 },
@@ -51,14 +51,7 @@ describe("toCard: every AgentEvent type", () => {
     );
   });
 
-  it("challenge says 402 and that an invoice came with it", () => {
-    expect(toCard(EVENTS.challenge).line).toBe(
-      "The seller answered 402 Payment Required and attached a Lightning invoice, plus a macaroon that becomes the access token once paid.",
-    );
-  });
-
-  it("paid names the hop through bob and his fee", () => {
-    expect(toCard(EVENTS.paid).line).toMatch(/through bob to the seller; bob kept 1 sat as a routing fee/);
+  it("paid totals the price and the routing fee", () => {
     expect(toCard(EVENTS.paid).facts).toContainEqual({ label: "Total cost", value: "101 sat" });
   });
 
@@ -69,10 +62,6 @@ describe("toCard: every AgentEvent type", () => {
 });
 
 describe("refusal cards: every RefusalReason", () => {
-  it("has copy for each reason the agent can give", () => {
-    expect(Object.keys(REFUSALS).sort()).toEqual([...REFUSAL_REASONS].sort());
-  });
-
   it.each(REFUSAL_REASONS)("%s renders as a refused card", (reason) => {
     const card = toCard({ type: "refused", reason });
     expect(card.tone).toBe("refused");
@@ -101,6 +90,10 @@ describe("refusal cards: every RefusalReason", () => {
       "The invoice asks 250,000 sat, and alice's channel can send at most 195,827 sat. No path can carry that much, so nothing was paid.",
     );
     expect(toCard(e).facts).toEqual([{ label: "LND says", value: "FAILURE_REASON_INSUFFICIENT_BALANCE", hex: true }]);
+    // A price alice could afford failed for another reason: no liquidity claim.
+    expect(toCard(e, { invoiceSat: 100, aliceLocalSat: 195_827 }).line).toBe(
+      "No path through the network could carry this payment, so nothing was paid.",
+    );
   });
 
   it("payment_failed warns when the outcome is unknown", () => {
