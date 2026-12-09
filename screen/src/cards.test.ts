@@ -87,7 +87,7 @@ describe("refusal cards: every RefusalReason", () => {
   it("no_route compares the price with alice's outbound when both are known", () => {
     const e: AgentEvent = { type: "refused", reason: "no_route", detail: { failureReason: "FAILURE_REASON_INSUFFICIENT_BALANCE" } };
     expect(toCard(e, { invoiceSat: 250_000, aliceLocalSat: 195_827 }).line).toBe(
-      "The invoice asks 250,000 sat, and alice's channel can send at most 195,827 sat. No path can carry that much, so nothing was paid.",
+      "The invoice asks 250,000 sat, and alice's side of the channel holds 195,827 sat, less a channel reserve of about 2,000 sat she cannot spend. No path can carry that much, so nothing was paid.",
     );
     expect(toCard(e).facts).toEqual([{ label: "LND says", value: "FAILURE_REASON_INSUFFICIENT_BALANCE", hex: true }]);
     // A price alice could afford failed for another reason: no liquidity claim.
@@ -114,6 +114,6 @@ describe("toCards", () => {
       ],
       195_000,
     );
-    expect(cards[1]!.line).toMatch(/asks 250,000 sat.*at most 195,000 sat/);
+    expect(cards[1]!.line).toMatch(/asks 250,000 sat.*holds 195,000 sat/);
   });
 });

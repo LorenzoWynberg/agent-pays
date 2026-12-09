@@ -170,11 +170,11 @@ What to look for:
 
 Why it matters: this is the whole protocol. lnget in exercise 9 and the demo's agent do exactly these steps.
 
-> **Aperture limits challenges per client address.** Each unauthenticated request that gets a 402 uses one of a small allowance (roughly ten in a burst), which then refills at about one every five minutes. Past it, Aperture answers `429 Too Many Requests` with a `Retry-After` header and `rate limit exceeded` in the body (its log says `Challenge limit exceeded for key ip:...`). This lab uses a handful, but if you repeat the paywall exercises a lot you will hit it: wait out the `Retry-After`. Requests that carry a valid token are not challenges and are not counted.
+> **Aperture limits challenges per client address.** Each unauthenticated request that gets a 402 uses one of a small allowance (Aperture v0.6.4's source default: 10 challenges per hour per client network, with a burst of 10, so about one refills every six minutes). Past it, Aperture answers `429 Too Many Requests` with a `Retry-After` header and `rate limit exceeded` in the body (its log says `Challenge limit exceeded for key ip:...`). This lab uses a handful, but if you repeat the paywall exercises a lot you will hit it: wait out the `Retry-After`. Requests that carry a valid token are not challenges and are not counted.
 
 ## 9. The same thing with their tool: lnget
 
-lnget is Lightning Labs' curl-like client. It asks for the URL, sees the 402, pays the invoice from your node, keeps the token, retries. There is no release binary, and `go install` of it fails on a clean machine ([lightninglabs/lnget#26](https://github.com/lightninglabs/lnget/issues/26)), so build the v1.1.0 tag from a clone (needs Go):
+lnget is Lightning Labs' curl-like client. It asks for the URL, sees the 402, pays the invoice from your node, keeps the token, retries. There is no release binary, and `go install` of it fails on a clean machine ([lightninglabs/lnget#26](https://github.com/lightninglabs/lnget/pull/26), a PR), so build the v1.1.0 tag from a clone (needs Go):
 
 ```sh
 LAB=${TMPDIR:-/tmp}/agent-pays-lab; mkdir -p "$LAB"
@@ -264,13 +264,13 @@ Why it matters: the agent can spend alice's money but cannot create invoices (it
 
 ## Rough edges
 
-Things that surprised us in lnget v1.1.0 or Aperture v0.6.4, each a candidate for an upstream issue (none filed from here):
+Things that surprised us in lnget v1.1.0 or Aperture v0.6.4, each a candidate for an upstream issue (only #27 is filed from here; see [upstream.md](upstream.md)):
 
 - **`--verbose` does nothing.** The flag is declared but never read, so `-v` prints no more than without it. Use `--debuglevel` or the log file (`~/.lnget/lnget.log`) instead.
 - **Misleading "no Lightning backend configured".** When the LN backend fails to start (here, `GetVersion error: permission denied`), lnget only prints `Warning: LN backend failed to start (...), L402 payments disabled`, then fails the payment with `no Lightning backend configured; set ln.mode in config or use --config to specify an lnd connection`, even though `ln.mode` is set.
 - **Full usage text on a runtime payment failure.** The error is followed by the whole `Usage: ... Examples: ...` help (about 80 lines on stderr). The same happens for `--dry-run`, which prints `Error: dry run completed successfully` and exits `10`.
 - **Reopening the events database logs a warning.** The first run creates `events.db`; every later run with the same `events.db_path` prints `Warning: event logging unavailable (failed to run migration 000002_add_scheme.up.sql: SQL logic error: duplicate column name: scheme (1))` and carries on without event logging ([lightninglabs/lnget#27](https://github.com/lightninglabs/lnget/issues/27)).
-- **`go install` fails** on a clean machine, so the lab builds from a tagged clone ([lightninglabs/lnget#26](https://github.com/lightninglabs/lnget/issues/26)).
+- **`go install` fails** on a clean machine, so the lab builds from a tagged clone ([lightninglabs/lnget#26](https://github.com/lightninglabs/lnget/pull/26), a PR).
 - **POST bodies do not trigger payment** ([lightninglabs/lnget#22](https://github.com/lightninglabs/lnget/issues/22)). The lab uses GET only.
 - **The Authorization header sends the paid macaroon** with the preimage appended as a caveat, not the macaroon as issued ([lightninglabs/lnget#23](https://github.com/lightninglabs/lnget/issues/23), fix in [#24](https://github.com/lightninglabs/lnget/pull/24)). Aperture v0.6.4 accepted it anyway: see exercise 9.
 - **A 429 from Aperture looks like success.** When Aperture's challenge limit is hit (exercise 8), lnget exits `0`, prints `rate limit exceeded` as if it were the page, and `--dry-run` reports `"requires_l402": false` for a URL that does require payment.

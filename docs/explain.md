@@ -22,7 +22,7 @@ See it: the payment path above the timeline shows the amount on each hop and bob
 
 ## Liquidity: why can a payment fail when the wallet has sats?
 
-A channel is a balance split between two sides. What you can send is your local balance in the first channel, and what the receiver can take in is the remote balance of the last one. Alice's channel is 200,000 sat, and about 196,500 of it starts on her side, the rest having gone to the commitment fee, and 2,000 of that is reserve she cannot spend. So a 250,000 sat purchase fails however the rest of her funds look. LND answers that case with `FAILURE_REASON_INSUFFICIENT_BALANCE` at once, before any payment is sent. A payment that does leave but finds no path that fits fails with `FAILURE_REASON_NO_ROUTE` instead, and the agent reports both as `no_route`.
+A channel is a balance split between two sides. What you can send is your local balance in the first channel, and what the receiver can take in is the remote balance of the last one. Alice's channel is 200,000 sat, and about 196,500 of it starts on her side, the rest going to the commitment fee. Of that, 2,000 is reserve she cannot spend. So a 250,000 sat purchase fails however the rest of her funds look. LND answers that case with `FAILURE_REASON_INSUFFICIENT_BALANCE` at once, before any payment is sent. `FAILURE_REASON_NO_ROUTE` is the other case: pathfinding found no usable path, or every attempt along the way failed. The agent reports both as `no_route`.
 
 See it: the "Buy too big" button runs the `/v1/bulk` case (priced 250,000 sat in `network/aperture.yaml`) and the "No route can carry it" card shows what LND said. Lab exercise 5 does the same with `lncli`.
 

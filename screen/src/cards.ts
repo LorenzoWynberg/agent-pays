@@ -83,7 +83,7 @@ export const REFUSALS: Record<RefusalReason, RefusalCopy> = {
     title: "No route can carry it",
     line:
       ctx.invoiceSat !== undefined && ctx.aliceLocalSat !== undefined && ctx.invoiceSat > ctx.aliceLocalSat
-        ? `The invoice asks ${sat(ctx.invoiceSat)}, and alice's channel can send at most ${sat(ctx.aliceLocalSat)}. No path can carry that much, so nothing was paid.`
+        ? `The invoice asks ${sat(ctx.invoiceSat)}, and alice's side of the channel holds ${sat(ctx.aliceLocalSat)}, less a channel reserve of about 2,000 sat she cannot spend. No path can carry that much, so nothing was paid.`
         : "No path through the network could carry this payment, so nothing was paid.",
     facts: str(d, "failureReason") ? [{ label: "LND says", value: str(d, "failureReason")!, hex: true }] : [],
   }),
