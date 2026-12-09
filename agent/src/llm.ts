@@ -6,15 +6,16 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Budget } from "./budget.js";
 import type { BuyResult } from "./buyer.js";
-import type { Emit } from "./events.js";
+import { REFUSAL_REASONS, type Emit } from "./events.js";
 
-export const BUY_TOOL: Anthropic.Beta.BetaTool = {
+const MAX_TURNS = 8;
+
+const BUY_TOOL: Anthropic.Beta.BetaTool = {
   name: "buy",
   description:
     "Fetch a paid API over L402. Pays the Lightning invoice the API asks for from the agent's wallet, " +
     "but only if the invoice amount plus the routing fee limit fits within max_sats and the session budget. " +
-    "Returns the API's JSON on success, or a refusal reason (not_l402, invoice_expired, amountless_invoice, " +
-    "over_max_sats, over_budget, no_route, payment_failed, seller_rejected) explaining why nothing was bought. " +
+    `Returns the API's JSON on success, or a refusal reason (${REFUSAL_REASONS.join(", ")}) explaining why nothing was bought. ` +
     "A URL already paid for is served again from its cached token at no cost.",
   input_schema: {
     type: "object",
@@ -31,7 +32,7 @@ export const BUY_TOOL: Anthropic.Beta.BetaTool = {
   strict: true,
 };
 
-export function systemPrompt(apertureUrl: string, budget: Budget): string {
+function systemPrompt(apertureUrl: string, budget: Budget, feeLimitSat: number): string {
   return [
     "You are an agent that answers questions by buying data from paid APIs over the Lightning Network (L402).",
     "You pay in satoshis from your own wallet on a local regtest network; the sats are not real, but treat the budget as if they were.",
@@ -41,7 +42,8 @@ export function systemPrompt(apertureUrl: string, budget: Budget): string {
     `- ${apertureUrl}/v1/report (500 sat): a 30-day BTC/USD daily OHLC and volume report.`,
     "",
     `Session budget: ${budget.leftSat} sat left of ${budget.totalSat}.`,
-    "Buy only what the question needs, pick the cheapest API that answers it, and set max_sats a little above the price to cover the fee.",
+    `Each call reserves a routing fee limit of ${feeLimitSat} sat on top of the price, so set max_sats to at least the price plus ${feeLimitSat}.`,
+    "Buy only what the question needs and pick the cheapest API that answers it.",
     "If a purchase is refused, say why in your answer rather than retrying blindly.",
     "Answer in a few sentences and say what you paid for.",
   ].join("\n");
@@ -52,9 +54,9 @@ export type LlmOptions = {
   model: string;
   apertureUrl: string;
   budget: Budget;
+  feeLimitSat: number;
   buy: (url: string, maxSats: number) => Promise<BuyResult>;
   emit: Emit;
-  maxTurns?: number;
 };
 
 type BuyInput = { url: string; max_sats: number };
@@ -76,14 +78,16 @@ export async function ask(question: string, o: LlmOptions): Promise<string> {
     return text;
   };
 
-  for (let turn = 0; turn < (o.maxTurns ?? 8); turn++) {
+  for (let turn = 0; turn < MAX_TURNS; turn++) {
     const response = await o.client.beta.messages.create({
       model: o.model,
       max_tokens: 16000,
+      // On a safety-classifier refusal, the API re-runs the request on its
+      // recommended fallback model instead of returning the refusal.
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium" },
-      system: systemPrompt(o.apertureUrl, o.budget),
+      system: systemPrompt(o.apertureUrl, o.budget, o.feeLimitSat),
       tools: [BUY_TOOL],
       messages,
     });

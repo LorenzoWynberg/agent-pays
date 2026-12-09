@@ -18,6 +18,7 @@ export const REFUSAL_REASONS = [
   "no_route",
   "payment_failed",
   "seller_rejected",
+  "rate_limited",
 ] as const;
 
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];

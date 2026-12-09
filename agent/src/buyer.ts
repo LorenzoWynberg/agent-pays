@@ -2,15 +2,16 @@
 //   GET → 402 → parse the challenge → decode the invoice → checks → pay
 //   → read the route → retry with `Authorization: L402 <macaroon>:<preimage>`
 //   → data.
-// Every way of not paying is a `refused` event and a result the model reads.
+// Every way of not paying, and every paid call the seller then refuses, is a
+// `refused` event and a result the model reads.
 
 import type { Budget } from "./budget.js";
 import type { Emit, Hop, RefusalReason } from "./events.js";
 import { authorization, parseL402, type L402Scheme } from "./l402.js";
-import type { FetchLike, LndClient } from "./lnd.js";
+import { LndError, type FetchLike, type LndClient } from "./lnd.js";
 
 /** An invoice must stay payable at least this long after we decide to pay it. */
-export const EXPIRY_MARGIN_MS = 30_000;
+const EXPIRY_MARGIN_MS = 30_000;
 
 export type BuyResult =
   | { ok: true; status: number; body: unknown; paidSat: number; feeSat: number; cached: boolean }
@@ -57,9 +58,21 @@ export class Buyer {
     return { status: res.status, headers: res.headers, body };
   }
 
-  /** Did the seller refuse a request that carried a paid token? */
-  private static rejected(status: number): boolean {
-    return status === 402 || status >= 500;
+  /**
+   * Redeems a paid token: data, or `seller_rejected` with the preimage when the
+   * seller still refuses (any 4xx/5xx) or cannot be reached. Never pays again.
+   */
+  private async redeem(url: string, token: Token, paidSat: number, feeSat: number, cached: boolean): Promise<BuyResult> {
+    let res;
+    try {
+      res = await this.get(url, token);
+    } catch (err) {
+      return this.refuse("seller_rejected", { error: String(err), preimage: token.preimage, cached });
+    }
+    if (res.status >= 400) {
+      return this.refuse("seller_rejected", { status: res.status, preimage: token.preimage, cached });
+    }
+    return this.data(res.status, res.body, paidSat, feeSat, cached);
   }
 
   private data(status: number, body: unknown, paidSat: number, feeSat: number, cached: boolean): BuyResult {
@@ -72,15 +85,14 @@ export class Buyer {
     const cached = this.tokens.get(url);
     emit({ type: "request", url });
 
-    if (cached) {
-      const res = await this.get(url, cached);
-      if (Buyer.rejected(res.status)) {
-        return this.refuse("seller_rejected", { status: res.status, preimage: cached.preimage, cached: true });
-      }
-      return this.data(res.status, res.body, 0, 0, true);
-    }
+    if (cached) return this.redeem(url, cached, 0, 0, true);
 
     const first = await this.get(url);
+    // Aperture rate-limits unauthenticated challenges per client IP: report it,
+    // with the server's Retry-After, and never retry in a loop.
+    if (first.status === 429) {
+      return this.refuse("rate_limited", { status: 429, retryAfter: first.headers.get("retry-after") });
+    }
     if (first.status !== 402) return this.data(first.status, first.body, 0, 0, false);
 
     const header = first.headers.get("www-authenticate");
@@ -122,7 +134,11 @@ export class Buyer {
         timeoutSeconds: this.o.paymentTimeoutSeconds,
       });
     } catch (err) {
-      return this.refuse("payment_failed", { error: String(err) });
+      // An HTTP error before the stream starts means LND refused the payment.
+      // Anything later (a streamed error, a broken or short stream) may have
+      // left an HTLC in flight or settled: say so, so nobody pays it twice.
+      const known = err instanceof LndError && err.status !== undefined;
+      return this.refuse("payment_failed", { error: String(err), outcomeUnknown: !known });
     }
     if (payment.status === "FAILED") {
       const reason = payment.failureReason === "FAILURE_REASON_NO_ROUTE" ? "no_route" : "payment_failed";
@@ -144,10 +160,6 @@ export class Buyer {
     this.tokens.set(url, token);
 
     emit({ type: "retry", url });
-    const paid = await this.get(url, token);
-    if (Buyer.rejected(paid.status)) {
-      return this.refuse("seller_rejected", { status: paid.status, preimage: payment.preimage });
-    }
-    return this.data(paid.status, paid.body, inv.amountSat, payment.feeSat, false);
+    return this.redeem(url, token, inv.amountSat, payment.feeSat, false);
   }
 }

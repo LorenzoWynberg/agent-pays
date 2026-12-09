@@ -15,6 +15,8 @@ rest() { # rest <macaroon> <curl args...>
 check_paywall() { # check_paywall <path> <sats>
   local path=$1 want=$2 headers challenge inv decoded
   headers=$(curl -si "$APERTURE_URL$path")
+  [[ $(head -1 <<<"$headers") == *" 429"* ]] &&
+    fail "$path: Aperture rate limit hit (HTTP 429). Run \`make down && make up\` to restart Aperture, or wait a few minutes."
   [[ $(head -1 <<<"$headers") == *" 402"* ]] || fail "$path: expected 402"
   challenge=$(grep -i '^www-authenticate: L402' <<<"$headers" || true)
   [[ $challenge == *'macaroon="'* ]] || fail "$path: no macaroon in challenge"

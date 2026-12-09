@@ -11,6 +11,11 @@ cd "$(dirname "$0")"
 . ./.env.local
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Aperture rate-limits unauthenticated 402 challenges per client IP (~10 in a
+# burst, then ~1 per 5 min). This script spends three: two agent, one lnget.
+rate_limited() {
+  fail "Aperture rate limit hit (HTTP 429) on $1: too many unpaid requests recently. Run \`make down && make up\` to restart Aperture, or wait a few minutes."
+}
 hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
 balance() { # alice's spendable channel balance, in sat
   curl -s --cacert "$ALICE_TLS_CERT" -H "Grpc-Metadata-macaroon: $(hex "$ALICE_READONLY_MACAROON")" \
@@ -23,8 +28,10 @@ trap 'rm -rf "$tmp"' EXIT
 
 # 1. The scripted agent run.
 before=$(balance)
-(cd ../agent && pnpm exec tsx src/cli.ts --scripted /v1/snapshot /v1/report /v1/snapshot) >"$tmp/events.jsonl" ||
-  fail "scripted run refused or failed: $(cat "$tmp/events.jsonl")"
+status=0
+(cd ../agent && pnpm exec tsx src/cli.ts --scripted /v1/snapshot /v1/report /v1/snapshot) >"$tmp/events.jsonl" || status=$?
+grep -q '"reason":"rate_limited"' "$tmp/events.jsonl" && rate_limited "the agent's scripted run"
+[ "$status" -eq 0 ] || fail "scripted run refused or failed: $(cat "$tmp/events.jsonl")"
 cost=$(node - "$tmp/events.jsonl" <<'EOF'
 const fs = require("node:fs");
 const events = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -77,9 +84,11 @@ events:
   enabled: true
   db_path: "$tmp/lnget-events.db"
 EOF
+status=0
 out=$(cd "$tmp" && "$LNGET" --config "$tmp/lnget.yaml" --logfile "$tmp/lnget.log" --json --no-progress \
-  --max-cost 200 -o snapshot.json "$APERTURE_URL/v1/snapshot" 2>&1) ||
-  fail "lnget failed: $out"
+  --max-cost 200 -o snapshot.json "$APERTURE_URL/v1/snapshot" 2>&1) || status=$?
+grep -qiE '429|rate limit' <<<"$out" && rate_limited "lnget"
+[ "$status" -eq 0 ] || fail "lnget failed: $out"
 grep -q '"status_code": *200' <<<"$out" || fail "lnget did not get a 200: $out"
 grep -q '"l402_paid": *true' <<<"$out" || fail "lnget did not pay: $out"
 echo "ok   lnget paid the same API from alice's pay-only macaroon"

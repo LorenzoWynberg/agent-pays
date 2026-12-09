@@ -45,8 +45,14 @@ async function scripted(cfg: Config, urls: string[], maxSats: number): Promise<n
   let refused = 0;
   for (const t of targets) {
     const url = t.startsWith("/") ? cfg.apertureUrl + t : t;
-    const result = await buyer.buy(url, maxSats);
-    if (!result.ok) refused++;
+    try {
+      if (!(await buyer.buy(url, maxSats)).ok) refused++;
+    } catch (err) {
+      // The seller could not be reached before any payment; keep going so the
+      // run still ends with its answer event.
+      console.error(`${url}: ${String(err)}`);
+      refused++;
+    }
   }
   printEvent({
     type: "answer",
@@ -67,13 +73,16 @@ async function main(): Promise<number> {
     },
   });
   const cfg = loadConfig();
-  if (values.scripted) return scripted(cfg, positionals, Number(values["max-sats"]));
+  const maxSats = Number(values["max-sats"]);
+  if (!Number.isInteger(maxSats) || maxSats <= 0) throw new Error(`--max-sats must be a positive integer, got "${values["max-sats"]}"`);
+  if (values.scripted) return scripted(cfg, positionals, maxSats);
 
   const client = new Anthropic(cfg.anthropicApiKey ? { apiKey: cfg.anthropicApiKey } : {});
   const lnd = lndClient(cfg);
   // One budget for the life of the process: the session the agent tracks.
   const budget = new Budget(cfg.budgetSat);
   // One buyer too, so its token cache spans runs; events go to the current run.
+  // Safe because the server allows one run at a time (409 otherwise).
   let emitTo: Emit = printEvent;
   const buyer = newBuyer(cfg, lnd, budget, (e) => emitTo(e));
   const run = async (question: string, emit: Emit) => {
@@ -84,6 +93,7 @@ async function main(): Promise<number> {
         model: cfg.model,
         apertureUrl: cfg.apertureUrl,
         budget,
+        feeLimitSat: cfg.feeLimitSat,
         buy: (url, maxSats) => buyer.buy(url, maxSats),
         emit,
       });

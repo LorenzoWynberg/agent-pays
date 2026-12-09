@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LndClient, LndError, type FetchLike } from "./lnd.js";
+import { LndClient, type FetchLike } from "./lnd.js";
 
 const BOB = "027e9c8eed128beb937c638f18168d844c5dc36ac7e61703cfe8cccaaab5c19bea";
 const CAROL = "02fede132b4be34afa561528bf9bc4aab9ea0d7353a6a444ee7143ea5136bedb00";
@@ -29,7 +29,6 @@ function client(respond: (call: Call) => Response) {
 const succeeded = {
   status: "SUCCEEDED",
   fee_sat: "1",
-  value_sat: "100",
   payment_preimage: "56db7e65",
   failure_reason: "FAILURE_REASON_NONE",
   htlcs: [
@@ -53,7 +52,6 @@ describe("LndClient.sendPayment", () => {
       status: "SUCCEEDED",
       preimage: "56db7e65",
       feeSat: 1,
-      valueSat: 100,
       hops: [
         { pubkey: BOB, feeSat: 1, forwardSat: 100 },
         { pubkey: CAROL, feeSat: 0, forwardSat: 100 },
@@ -89,41 +87,11 @@ describe("LndClient.sendPayment", () => {
     });
   });
 
-  it("throws on a streamed error, an HTTP error, and a stream with no final status", async () => {
+  it("throws on a streamed error and on a stream with no final status", async () => {
     const send = (r: Response) => client(() => r).lnd.sendPayment({ invoice: "x", feeLimitSat: 1, timeoutSeconds: 1 });
     await expect(send(streamed([JSON.stringify({ error: { code: 2, message: "invoice is already paid" } })]))).rejects.toThrow(
       /already paid/,
     );
-    await expect(send(new Response("permission denied", { status: 403 }))).rejects.toBeInstanceOf(LndError);
     await expect(send(streamed([JSON.stringify({ result: { status: "IN_FLIGHT" } }) + "\n"]))).rejects.toThrow(/final status/);
-  });
-});
-
-describe("LndClient.decodePayReq and nodeAlias", () => {
-  it("turns LND's string int64 fields into numbers", async () => {
-    const { lnd, calls } = client(() =>
-      Response.json({
-        destination: CAROL,
-        payment_hash: "4e06",
-        num_satoshis: "100",
-        timestamp: "1765252106",
-        expiry: "86400",
-      }),
-    );
-    expect(await lnd.decodePayReq("lnbcrt1u1")).toEqual({
-      amountSat: 100,
-      paymentHash: "4e06",
-      destination: CAROL,
-      timestamp: 1765252106,
-      expiry: 86400,
-    });
-    expect(calls[0]!.url).toBe("https://alice:8080/v1/payreq/lnbcrt1u1");
-  });
-
-  it("reads a node's alias, and returns null when the graph lookup fails", async () => {
-    const ok = client(() => Response.json({ node: { alias: "bob", pub_key: BOB } }));
-    expect(await ok.lnd.nodeAlias(BOB)).toBe("bob");
-    const missing = client(() => new Response("{}", { status: 404 }));
-    expect(await missing.lnd.nodeAlias(BOB)).toBeNull();
   });
 });

@@ -41,7 +41,7 @@ export function parseEnvFile(text: string): Record<string, string> {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = resolve(here, "../..");
+const REPO_ROOT = resolve(here, "../..");
 
 function readEnv(path: string): Record<string, string> {
   if (!existsSync(path)) return {};

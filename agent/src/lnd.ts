@@ -17,14 +17,13 @@ export type DecodedInvoice = {
   expiry: number;
 };
 
-export type PaymentHop = { pubkey: string; feeSat: number; forwardSat: number };
+type PaymentHop = { pubkey: string; feeSat: number; forwardSat: number };
 
 export type Payment =
   | {
       status: "SUCCEEDED";
       preimage: string;
       feeSat: number;
-      valueSat: number;
       hops: PaymentHop[];
     }
   | { status: "FAILED"; failureReason: string };
@@ -124,15 +123,14 @@ function finalPayment(p: Record<string, unknown> | undefined): Payment | null {
     return { status: "FAILED", failureReason: String(p.failure_reason ?? "FAILURE_REASON_NONE") };
   }
   if (p.status !== "SUCCEEDED") return null;
-  type Hop = { pub_key?: string; fee?: string; amt_to_forward?: string };
-  type Htlc = { status?: string; route?: { hops?: Hop[] } };
+  type RestHop = { pub_key?: string; fee?: string; amt_to_forward?: string };
+  type Htlc = { status?: string; route?: { hops?: RestHop[] } };
   const htlcs = (p.htlcs as Htlc[] | undefined) ?? [];
-  const settled = htlcs.find((h) => h.status === "SUCCEEDED") ?? htlcs[htlcs.length - 1];
+  const settled = htlcs.find((h) => h.status === "SUCCEEDED");
   return {
     status: "SUCCEEDED",
     preimage: String(p.payment_preimage ?? ""),
     feeSat: num(p.fee_sat),
-    valueSat: num(p.value_sat),
     hops: (settled?.route?.hops ?? []).map((h) => ({
       pubkey: String(h.pub_key ?? ""),
       feeSat: num(h.fee),

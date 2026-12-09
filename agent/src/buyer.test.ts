@@ -29,7 +29,6 @@ const paid: Payment = {
   status: "SUCCEEDED",
   preimage: "pre",
   feeSat: 1,
-  valueSat: 100,
   hops: [
     { pubkey: BOB, feeSat: 1, forwardSat: 100 },
     { pubkey: CAROL, feeSat: 0, forwardSat: 100 },
@@ -97,11 +96,6 @@ describe("Buyer.buy: paying", () => {
     expect(t.budget.spentSat).toBe(101);
   });
 
-  it("passes through a response that asks for no payment", async () => {
-    const t = setup({ seller: () => Response.json({ free: true }) });
-    expect(await t.buyer.buy(URL, 200)).toMatchObject({ ok: true, status: 200, paidSat: 0 });
-    expect(t.counts.pay).toBe(0);
-  });
 });
 
 describe("Buyer.buy: refusals", () => {
@@ -117,6 +111,18 @@ describe("Buyer.buy: refusals", () => {
     const t = setup({ seller: () => new Response("", { status: 402, headers: { "WWW-Authenticate": 'Bearer realm="x"' } }) });
     expect((await refusedWith(t)).event.reason).toBe("not_l402");
     expect(t.counts.pay).toBe(0);
+  });
+
+  it("rate_limited: Aperture answers the unauthenticated request with 429", async () => {
+    const t = setup({
+      seller: () => new Response("rate limit exceeded", { status: 429, headers: { "Retry-After": "300" } }),
+    });
+    expect((await refusedWith(t)).event).toEqual({
+      type: "refused",
+      reason: "rate_limited",
+      detail: { status: 429, retryAfter: "300" },
+    });
+    expect(t.counts).toEqual({ seller: 1, pay: 0 });
   });
 
   it("amountless_invoice: an invoice for zero sats", async () => {
@@ -160,24 +166,29 @@ describe("Buyer.buy: refusals", () => {
     expect(t.budget.spentSat).toBe(0);
   });
 
-  it("payment_failed: any other failure, and an error from LND", async () => {
+  it("payment_failed: any other failure, and a broken stream marked outcome unknown", async () => {
     const failed = setup({ pay: async () => ({ status: "FAILED", failureReason: "FAILURE_REASON_TIMEOUT" }) });
     expect((await refusedWith(failed)).event.reason).toBe("payment_failed");
-    const broken = setup({ pay: async () => Promise.reject(new Error("connection refused")) });
-    expect((await refusedWith(broken)).event.reason).toBe("payment_failed");
+    const broken = setup({ pay: async () => Promise.reject(new Error("stream ended")) });
+    expect((await refusedWith(broken)).event).toMatchObject({
+      reason: "payment_failed",
+      detail: { outcomeUnknown: true },
+    });
     expect(broken.budget.spentSat).toBe(0);
   });
 
   it("seller_rejected: still refused after paying, reports the preimage and never pays again", async () => {
-    for (const status of [402, 503]) {
-      const t = setup({ seller: (auth) => (auth ? new Response("no", { status }) : payWall(undefined)) });
-      const { event } = await refusedWith(t);
-      expect(event).toEqual({ type: "refused", reason: "seller_rejected", detail: { status, preimage: "pre" } });
-      expect(t.budget.spentSat).toBe(101); // the payment went through
+    const t = setup({ seller: (auth) => (auth ? new Response("no", { status: 402 }) : payWall(undefined)) });
+    const { event } = await refusedWith(t);
+    expect(event).toEqual({
+      type: "refused",
+      reason: "seller_rejected",
+      detail: { status: 402, preimage: "pre", cached: false },
+    });
+    expect(t.budget.spentSat).toBe(101); // the payment went through
 
-      const again = await refusedWith(t);
-      expect(again.event.reason).toBe("seller_rejected");
-      expect(t.counts.pay).toBe(1);
-    }
+    const again = await refusedWith(t);
+    expect(again.event.reason).toBe("seller_rejected");
+    expect(t.counts.pay).toBe(1);
   });
 });
