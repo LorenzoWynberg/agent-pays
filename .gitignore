@@ -4,3 +4,8 @@
 network/.env.local
 network/creds/*
 !network/creds/.gitkeep
+
+# the agent: dependencies, its own secrets, build output
+node_modules/
+agent/.env.local
+agent/dist/
