@@ -180,7 +180,7 @@ lnget is Lightning Labs' curl-like client. It asks for the URL, sees the 402, pa
 LAB=${TMPDIR:-/tmp}/agent-pays-lab; mkdir -p "$LAB"
 git clone --depth 1 --branch v1.1.0 https://github.com/lightninglabs/lnget "$LAB/lnget-src"
 (cd "$LAB/lnget-src" && go build -o "$LAB/lnget" ./cmd/lnget)
-"$LAB/lnget" version
+"$LAB/lnget" version   # prints "version": "0.1.0": the v1.1.0 tag reports that
 ```
 
 Write the config by hand rather than with `lnget config init`, so the keys are in front of you. It points lnget at alice's gRPC port (`localhost:11009`) with her TLS cert and her **pay-only macaroon** from `network/creds`:
@@ -226,7 +226,16 @@ $LNGET -o - http://localhost:8081/v1/snapshot
 $LNGET tokens list
 ```
 
-@@EX9@@
+What to look for:
+
+- `--dry-run` previews without paying (it still asks the server, so it uses one of the challenges described in exercise 8): `"requires_l402": true`, `"payment_scheme": "L402"`, `"invoice_amount_sat": 100`, `"within_budget": true`, `"max_cost_sats": 1000`, `"has_cached_token": false`. It prints that JSON on stdout, then exits `10` with `Error: dry run completed successfully` and the usage text on stderr (see rough edges).
+- `--max-cost 50` is below the 100 sat price, so lnget refuses to pay: `Payment failed: invoice exceeds maximum cost: 100 sats exceeds maximum 50 sats`, exit code `2`, no body. Nothing was paid (`lnc alice listpayments` has no new entry). The limit lives on the client, so a server cannot talk it into more.
+- The third command pays and returns the page: stderr says `L402 payment required for localhost:8081, paying...` then `Payment complete, retrying request...`, stdout is the same JSON body as exercise 8, exit `0`. Alice's latest payment is `{"value_sat":"100","fee_msat":"1000","status":"SUCCEEDED"}`: the 100 sat price plus 1 sat to bob. (If it fails with `no Lightning backend configured`, see the macaroon note above.)
+- The fourth command asks for the same URL and gets the page **without paying again**: lnget found the token it saved for `localhost:8081` and sent it. `lnc alice listpayments` still ends with the same payment and Aperture logged no new challenge.
+- `tokens list` shows that token: `"domain": "localhost:8081"`, `"payment_hash"`, `"amount_sat": 100`, `"fee_sat": 1`, `"pending": false`.
+- **Aperture v0.6.4 accepted lnget's token**: the retry returned `200`. lnget sends the paid macaroon with the preimage added as a caveat rather than the macaroon as issued ([lightninglabs/lnget#23](https://github.com/lightninglabs/lnget/issues/23)), and this Aperture did not mind.
+- From the second run on you will see `Warning: event logging unavailable (failed to run migration ... duplicate column name: scheme)`: harmless, and listed under rough edges.
+- To make lnget pay again, delete `$LAB/tokens`.
 
 Why it matters: lnget is the off-the-shelf version of what the demo agent does, so running it shows which parts of the agent are just plumbing around these four steps.
 
