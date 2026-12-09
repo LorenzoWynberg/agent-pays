@@ -37,6 +37,7 @@ make demo        # needs Docker, Node 22 and pnpm; then open http://127.0.0.1:51
 - [docs/explain.md](docs/explain.md): short answers to the questions this demo raises, each pointing at where to see it.
 - [docs/architecture.md](docs/architecture.md): the network, the event flow and where the macaroons live.
 - [docs/upstream.md](docs/upstream.md): what the lab found in lnget, and what has been filed.
+- [sats_ledger](https://github.com/LorenzoWynberg/sats_ledger): the many-agents version of this; it pays through this network for many agents.
 
 ## Details
 
