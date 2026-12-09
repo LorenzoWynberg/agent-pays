@@ -4,7 +4,9 @@
 #     /v1/snapshot again: two `paid` events routed through bob, the repeat
 #     served from the token cache, and alice's channel balance down by exactly
 #     the amounts plus the fees the events report.
-#  2. Lightning Labs' lnget pays the same API from alice's pay-only macaroon.
+#  2. The 250,000 sat /v1/bulk is more than alice's channel can carry: the
+#     agent is refused no_route and alice's balance does not move.
+#  3. Lightning Labs' lnget pays the same API from alice's pay-only macaroon.
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck disable=SC1091
@@ -12,7 +14,7 @@ cd "$(dirname "$0")"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # Aperture rate-limits unauthenticated 402 challenges per client IP (~10 in a
-# burst, then ~1 per 5 min). This script spends three: two agent, one lnget.
+# burst, then ~1 per 5 min). This script spends four: three agent, one lnget.
 rate_limited() {
   fail "Aperture rate limit hit (HTTP 429) on $1: too many unpaid requests recently. Run \`make down && make up\` to restart Aperture, or wait a few minutes."
 }
@@ -63,7 +65,19 @@ done
   fail "alice's balance dropped by $((before - after)) sat, the events report $cost"
 echo "ok   alice's balance dropped by exactly $cost sat (amounts + fees)"
 
-# 2. The lnget cross-check.
+# 2. Over liquidity: budget and ceiling high enough that only the network can refuse.
+before=$after
+status=0
+(cd ../agent && AGENT_BUDGET_SAT=300000 pnpm exec tsx src/cli.ts --scripted --max-sats 300000 /v1/bulk) >"$tmp/bulk.jsonl" || status=$?
+grep -q '"reason":"rate_limited"' "$tmp/bulk.jsonl" && rate_limited "the agent's /v1/bulk run"
+[ "$status" -ne 0 ] || fail "/v1/bulk was bought, expected a no_route refusal: $(cat "$tmp/bulk.jsonl")"
+grep -q '"type":"paid"' "$tmp/bulk.jsonl" && fail "/v1/bulk paid: $(cat "$tmp/bulk.jsonl")"
+grep -q '"reason":"no_route"' "$tmp/bulk.jsonl" || fail "/v1/bulk: expected no_route, got $(cat "$tmp/bulk.jsonl")"
+after=$(balance)
+[ "$after" -eq "$before" ] || fail "alice's balance moved by $((before - after)) sat on a refused /v1/bulk"
+echo "ok   /v1/bulk (250,000 sat) refused no_route, alice's balance unchanged"
+
+# 3. The lnget cross-check.
 LNGET=${LNGET:-lnget}
 command -v "$LNGET" >/dev/null ||
   fail "lnget not found: put it on PATH or set LNGET=/path/to/lnget. Build v1.1.0 from source:
