@@ -6,6 +6,8 @@
       "isolatedBy": null
     }
   ],
-  "briefConventions": "The repo starts empty: the first slice creates the gate (one `make gate` running the Go and TypeScript checks and unit tests, no Docker) and the e2e target (`make e2e`, needs the regtest stack). Until then there is no gate to run; the next setup reconcile declares gate, preflight, install and targetedTest from what that slice wrote. Unit tests never need a running Lightning network; only `make e2e` touches the shared regtest stack, so never run it in two worktrees at once. Regtest only: no mainnet config anywhere.",
-  "upstreamFindings": true
+  "briefConventions": "`make gate` (go vet + go test in seller/, and TS typecheck + unit tests once agent/ and screen/ exist) needs no Docker and runs in seconds, so gate and preflight are the same command. `make e2e` needs the regtest stack (`make up`), which binds fixed host ports: never run it in two worktrees at once, and bring the stack down and up from the main checkout after a merge. Unit tests never need a running Lightning network. Regtest only: no mainnet config anywhere.",
+  "upstreamFindings": true,
+  "gate": "make gate",
+  "preflight": "make gate"
 }
