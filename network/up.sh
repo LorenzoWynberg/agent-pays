@@ -96,12 +96,14 @@ cp_from carol /root/.lnd/tls.cert "$CREDS/aperture/tls.cert"
 cp_from carol "$LND_DATA/invoice.macaroon" "$CREDS/aperture/invoice.macaroon"
 
 # A fresh bake mints a new macaroon, so only bake once. down.sh clears creds/.
+# GetVersion is for lnget (lndclient version-checks on connect); still no invoice creation.
 if [ ! -s "$CREDS/alice-pay.macaroon" ]; then
   log "baking alice's pay-only macaroon"
   lncli alice bakemacaroon --save_to=/tmp/pay.macaroon \
     uri:/lnrpc.Lightning/GetInfo \
     uri:/lnrpc.Lightning/GetNodeInfo \
     uri:/lnrpc.Lightning/DecodePayReq \
+    uri:/verrpc.Versioner/GetVersion \
     uri:/routerrpc.Router/SendPaymentV2 \
     uri:/routerrpc.Router/TrackPaymentV2 >/dev/null
   cp_from alice /tmp/pay.macaroon "$CREDS/alice-pay.macaroon"
