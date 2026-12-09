@@ -13,13 +13,15 @@ rest() { # rest <macaroon> <curl args...>
 }
 
 check_paywall() { # check_paywall <path> <sats>
-  local path=$1 want=$2 headers inv
+  local path=$1 want=$2 headers challenge inv decoded
   headers=$(curl -si "$APERTURE_URL$path")
-  head -1 <<<"$headers" | grep -q ' 402' || fail "$path: expected 402"
-  grep -i '^www-authenticate: L402' <<<"$headers" | grep -q 'macaroon="' || fail "$path: no macaroon in challenge"
-  inv=$(grep -i '^www-authenticate: L402' <<<"$headers" | sed -n 's/.*invoice="\([^"]*\)".*/\1/p')
+  [[ $(head -1 <<<"$headers") == *" 402"* ]] || fail "$path: expected 402"
+  challenge=$(grep -i '^www-authenticate: L402' <<<"$headers" || true)
+  [[ $challenge == *'macaroon="'* ]] || fail "$path: no macaroon in challenge"
+  inv=$(sed -n 's/.*invoice="\([^"]*\)".*/\1/p' <<<"$challenge")
   [ -n "$inv" ] || fail "$path: no invoice in challenge"
-  rest "$ALICE_PAY_MACAROON" "$ALICE_REST_URL/v1/payreq/$inv" | grep -q "\"num_satoshis\": *\"$want\"" ||
+  decoded=$(rest "$ALICE_PAY_MACAROON" "$ALICE_REST_URL/v1/payreq/$inv")
+  grep -q "\"num_satoshis\": *\"$want\"" <<<"$decoded" ||
     fail "$path: invoice does not decode to $want sats on alice"
   echo "ok   $path -> 402, invoice is $want sats"
 }
@@ -31,7 +33,8 @@ out=$(rest "$ALICE_PAY_MACAROON" -X POST -d '{"value":"1"}' "$ALICE_REST_URL/v1/
 grep -qi 'permission denied' <<<"$out" || fail "pay macaroon could addinvoice: $out"
 echo "ok   pay-only macaroon cannot addinvoice"
 
-rest "$ALICE_READONLY_MACAROON" "$ALICE_REST_URL/v1/channels" | grep -q '"active": *true' ||
+chans=$(rest "$ALICE_READONLY_MACAROON" "$ALICE_REST_URL/v1/channels")
+grep -q '"active": *true' <<<"$chans" ||
   fail "alice shows no active channel"
 echo "ok   alice has an active channel"
 echo "e2e: all checks passed"

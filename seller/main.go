@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -38,7 +39,7 @@ func bitcoindHeight(client *http.Client, url, user, pass string) blockSource {
 		}
 		defer resp.Body.Close()
 		var out struct {
-			Result int64 `json:"result"`
+			Result *int64 `json:"result"`
 			Error  *struct {
 				Message string `json:"message"`
 			} `json:"error"`
@@ -49,7 +50,10 @@ func bitcoindHeight(client *http.Client, url, user, pass string) blockSource {
 		if out.Error != nil {
 			return 0, fmt.Errorf("bitcoind: %s", out.Error.Message)
 		}
-		return out.Result, nil
+		if out.Result == nil {
+			return 0, errors.New("bitcoind: empty result")
+		}
+		return *out.Result, nil
 	}
 }
 

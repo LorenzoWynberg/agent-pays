@@ -12,8 +12,12 @@ miner() { btc -rpcwallet=miner "$@"; }
 lncli() { local n=$1; shift; dc exec -T "$n" lncli --network=regtest "$@"; }
 field() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}.*/\1/p" | head -1; }
 log() { printf '==> %s\n' "$*"; }
+# has <pattern> <cmd...>: capture first, then grep, so grep -q closing the pipe
+# early cannot fail the producer under pipefail.
+has() { local pat=$1 out; shift; out=$("$@") && grep -q "$pat" <<<"$out"; }
 retry() { # retry <tries> <cmd...>: once a second until it succeeds
   local n=$1; shift
+  local i
   for ((i = 0; i < n; i++)); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
   echo "timed out waiting for: $*" >&2; return 1
 }
@@ -36,7 +40,7 @@ if ((HEIGHT < 101)); then
   mine $((101 - HEIGHT))
 fi
 
-synced() { lncli "$1" getinfo | grep -q '"synced_to_chain": *true'; }
+synced() { has '"synced_to_chain": *true' lncli "$1" getinfo; }
 for n in alice bob carol; do retry 90 synced "$n"; done
 
 pubkey() { lncli "$1" getinfo | field identity_pubkey; }
@@ -53,6 +57,7 @@ fund() { # fund <node>: send 1 BTC if the node's wallet is empty
 }
 fund alice
 fund bob
+mine 1 # confirm funds from this or an interrupted earlier run
 confirmed() { [ "$(lncli "$1" walletbalance | field confirmed_balance)" != 0 ]; }
 retry 60 confirmed alice
 retry 60 confirmed bob
@@ -60,8 +65,8 @@ retry 60 confirmed bob
 open_channel() { # open_channel <from> <to> <to-pub> <to-host> <sats>
   local from=$1 to=$2 pub=$3 host=$4 sats=$5
   lncli "$from" connect "$pub@$host:9735" >/dev/null 2>&1 || true
-  if lncli "$from" listchannels --peer="$pub" | grep -q chan_id ||
-    lncli "$from" pendingchannels | grep -q "$pub"; then
+  if has chan_id lncli "$from" listchannels --peer="$pub" ||
+    has "$pub" lncli "$from" pendingchannels; then
     return
   fi
   log "opening $from -> $to ($sats sats)"
@@ -71,7 +76,7 @@ open_channel() { # open_channel <from> <to> <to-pub> <to-host> <sats>
 open_channel alice bob "$BOB_PUB" bob 200000
 open_channel bob carol "$CAROL_PUB" carol 1000000
 
-active() { lncli "$1" listchannels --peer="$2" | grep -q '"active": *true'; }
+active() { has '"active": *true' lncli "$1" listchannels --peer="$2"; }
 if ! active alice "$BOB_PUB" || ! active bob "$CAROL_PUB"; then
   mine 6
 fi
@@ -79,7 +84,7 @@ retry 60 active alice "$BOB_PUB"
 retry 60 active bob "$CAROL_PUB"
 
 # alice must have gossip for bob -> carol before she can route to carol
-graph_complete() { lncli alice getnetworkinfo | grep -q '"num_channels": *2'; }
+graph_complete() { has '"num_channels": *2[^0-9]' lncli alice getnetworkinfo; }
 retry 90 graph_complete
 
 log "copying credentials into network/creds"
@@ -112,9 +117,9 @@ retry 60 paywalled
 cat > "$HERE/.env.local" <<ENV
 ALICE_REST_URL=https://localhost:8180
 ALICE_GRPC_HOST=localhost:11009
-ALICE_TLS_CERT=$CREDS/alice-tls.cert
-ALICE_PAY_MACAROON=$CREDS/alice-pay.macaroon
-ALICE_READONLY_MACAROON=$CREDS/alice-readonly.macaroon
+ALICE_TLS_CERT="$CREDS/alice-tls.cert"
+ALICE_PAY_MACAROON="$CREDS/alice-pay.macaroon"
+ALICE_READONLY_MACAROON="$CREDS/alice-readonly.macaroon"
 APERTURE_URL=http://localhost:8081
 ENV
 

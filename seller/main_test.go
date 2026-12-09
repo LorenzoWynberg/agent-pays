@@ -28,7 +28,7 @@ func TestSnapshotShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["block_height"] != float64(321) || got["btc_usd"] == nil || got["note"] == "" {
+	if note, _ := got["note"].(string); got["block_height"] != float64(321) || got["btc_usd"] == nil || note == "" {
 		t.Fatalf("unexpected snapshot: %v", got)
 	}
 }
@@ -80,5 +80,20 @@ func TestBitcoindHeightRPC(t *testing.T) {
 	h, err := bitcoindHeight(srv.Client(), srv.URL, "u", "p")()
 	if err != nil || h != 1234 {
 		t.Fatalf("height %d err %v", h, err)
+	}
+}
+
+func TestBitcoindHeightRPCError(t *testing.T) {
+	for name, body := range map[string]string{
+		"rpc error":    `{"result":null,"error":{"code":-28,"message":"loading"},"id":"seller"}`,
+		"empty result": `{"result":null,"error":null,"id":"seller"}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		if _, err := bitcoindHeight(srv.Client(), srv.URL, "u", "p")(); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+		srv.Close()
 	}
 }
