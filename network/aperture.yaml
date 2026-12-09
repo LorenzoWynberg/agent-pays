@@ -1,0 +1,30 @@
+# Aperture v0.6.4 in front of the seller, charging carol's node. Regtest only.
+listenaddr: "0.0.0.0:8081"
+insecure: true
+debuglevel: "info"
+basedir: "/data"
+dbbackend: "sqlite"
+sqlite:
+  dbfile: "/data/aperture.db"
+  skipmigrations: false
+
+authenticator:
+  network: "regtest"
+  lndhost: "carol:10009"
+  tlspath: "/etc/aperture/carol/tls.cert"
+  macdir: "/etc/aperture/carol"
+
+services:
+  - name: "snapshot"
+    hostregexp: '^.*$'
+    pathregexp: '^/v1/snapshot.*$'
+    address: "seller:8090"
+    protocol: http
+    price: 100
+
+  - name: "report"
+    hostregexp: '^.*$'
+    pathregexp: '^/v1/report.*$'
+    address: "seller:8090"
+    protocol: http
+    price: 500

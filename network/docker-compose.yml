@@ -1,0 +1,83 @@
+# Regtest only. Fixed demo credentials are fine here: nothing is reachable
+# off this machine except the three host ports published below.
+name: agent-pays
+
+x-lnd: &lnd
+  image: lightninglabs/lnd:v0.21.8-beta
+  restart: unless-stopped
+  depends_on:
+    - bitcoind
+
+services:
+  bitcoind:
+    image: lightninglabs/bitcoin-core:30.4
+    restart: unless-stopped
+    command:
+      - -regtest=1
+      - -server=1
+      - -txindex=1
+      - -fallbackfee=0.0002
+      - -rpcuser=regtest
+      - -rpcpassword=regtest
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -zmqpubrawblock=tcp://0.0.0.0:28332
+      - -zmqpubrawtx=tcp://0.0.0.0:28333
+    volumes:
+      - bitcoind:/home/bitcoin/.bitcoin
+
+  alice:
+    <<: *lnd
+    command: [--configfile=/etc/lnd/lnd.conf, --alias=alice, --tlsextradomain=localhost]
+    ports:
+      - "127.0.0.1:8180:8080"
+      - "127.0.0.1:11009:10009"
+    volumes:
+      - alice:/root/.lnd
+      - ./lnd.conf:/etc/lnd/lnd.conf:ro
+
+  bob:
+    <<: *lnd
+    command: [--configfile=/etc/lnd/lnd.conf, --alias=bob]
+    volumes:
+      - bob:/root/.lnd
+      - ./lnd.conf:/etc/lnd/lnd.conf:ro
+
+  carol:
+    <<: *lnd
+    command: [--configfile=/etc/lnd/lnd.conf, --alias=carol, --tlsextradomain=carol]
+    volumes:
+      - carol:/root/.lnd
+      - ./lnd.conf:/etc/lnd/lnd.conf:ro
+
+  seller:
+    build: ../seller
+    restart: unless-stopped
+    environment:
+      BITCOIND_RPC_URL: http://bitcoind:18443
+      BITCOIND_RPC_USER: regtest
+      BITCOIND_RPC_PASS: regtest
+    depends_on:
+      - bitcoind
+
+  # Started by up.sh once carol's invoice macaroon and cert are in ./creds/aperture.
+  aperture:
+    image: lightninglabs/aperture:v0.6.4
+    restart: unless-stopped
+    command: ["--configfile=/etc/aperture/aperture.yaml"]
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./aperture.yaml:/etc/aperture/aperture.yaml:ro
+      - ./creds/aperture:/etc/aperture/carol:ro
+      - aperture:/data
+    depends_on:
+      - carol
+      - seller
+
+volumes:
+  bitcoind:
+  alice:
+  bob:
+  carol:
+  aperture:
