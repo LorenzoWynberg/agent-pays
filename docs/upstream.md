@@ -6,7 +6,7 @@ lnget's and lnd's contribution guidelines ask for issue before PR, and a maintai
 
 ## Already done
 
-- Review of [lightninglabs/lnget#24](https://github.com/lightninglabs/lnget/pull/24) (the fix for [#23](https://github.com/lightninglabs/lnget/issues/23): the HTTP `Authorization` header sends the paid macaroon with the preimage appended as a caveat), with the regtest result against Aperture v0.6.4.
+- A comment on [lightninglabs/lnget#24](https://github.com/lightninglabs/lnget/pull/24) (the fix for [#23](https://github.com/lightninglabs/lnget/issues/23): the HTTP `Authorization` header sends the paid macaroon with the preimage appended as a caveat), with the regtest result against Aperture v0.6.4.
 - [lightninglabs/lnget#27](https://github.com/lightninglabs/lnget/issues/27): the events database migration re-runs on every open.
 
 Also open and relevant, not drafted here: [#22](https://github.com/lightninglabs/lnget/issues/22) (POST body never triggers payment; the lab did not reproduce it, it uses GET only), [#25](https://github.com/lightninglabs/lnget/pull/25) (L402 discovery, which would let an agent read prices before paying), and [#26](https://github.com/lightninglabs/lnget/pull/26) (a PR, not an issue, for the broken `go install`).
@@ -111,13 +111,13 @@ $LNGET --dry-run http://localhost:8081/v1/snapshot 2>&1 >/dev/null | head -5
 ```
 
 Expected: the error alone, then the exit code. Usage text only for usage mistakes (unknown flag, missing URL).
-Actual: `Payment failed: invoice exceeds maximum cost: ...` (exit 2) followed by `Usage: lnget [flags] <url>` and the examples; the dry-run prints `Error: dry run completed successfully` then the same.
+Actual: `Payment failed: invoice exceeds maximum cost: ...`, then cobra's `Error: ...` line, then `Usage: lnget [flags] <url>` and the examples (exit 2); the dry-run prints `Error: dry run completed successfully` then the same usage (exit 10).
 
 Code on `main`:
-- No `SilenceUsage` or `SilenceErrors` is set anywhere (searched `*.go`), so cobra prints usage for every error returned from `RunE`. The root command is built at `cli/root.go:109`, and errors are printed by `cmd/lnget/main.go:15-28`.
+- No `SilenceUsage` or `SilenceErrors` is set anywhere (searched `*.go`), so cobra itself prints `Error: ...` and then the usage text for every error returned from `RunE`. The root command is built at `cli/root.go:109`. `cmd/lnget/main.go:15-28` then prints the error a second time (as JSON on stderr when stdout is not a terminal, as `Error: ...` when it is).
 - `cli/errors.go:138-146` (`ErrDryRunPassedNew`) returns a success as an error to carry exit code 10, and `cli/root.go:853` and `cli/root.go:887` return it. The exit code itself is documented (`cli/schema.go:80`, "dry-run completed (no action taken)"), so this draft does not ask to change it, only to stop labelling it `Error:` and attaching usage.
 
-Setting `SilenceUsage` once `RunE` has started (for example in a `PersistentPreRun`), and special-casing the dry-run sentinel in `cmd/lnget/main.go`, would cover both.
+Setting `SilenceUsage` once `RunE` has started (for example in a `PersistentPreRun`), and `SilenceErrors` on the root command so `cmd/lnget/main.go` is the only place an error is printed, would cover both.
 
 ## 5. `lnget ln status` reports `connected: true` next to a permission error
 
