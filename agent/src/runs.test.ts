@@ -23,7 +23,8 @@ function stubBuyer(o: { emit: Emit; expiryMarginMs?: number }, log: { built: { e
       }
       budget.record(price, 1);
       paid.add(url);
-      return { ok: true, status: 200, body: {}, paidSat: price, feeSat: 1, cached: false };
+      const body = url.endsWith("/v1/snapshot") ? { btc_usd: 64250, block_height: 117 } : {};
+      return { ok: true, status: 200, body, paidSat: price, feeSat: 1, cached: false };
     },
   };
 }
@@ -53,7 +54,7 @@ describe("ask: no model key", () => {
       `${APERTURE}/v1/snapshot`,
       `${APERTURE}/v1/report`,
     ]);
-    expect(t.answers()).toEqual([{ type: "answer", text: "scripted run: 2 of 2 bought", spentSat: 602, budgetLeftSat: 398 }]);
+    expect(t.answers()).toEqual([{ type: "answer", text: "scripted run: 2 of 2 bought. BTC/USD 64,250 at block 117", spentSat: 602, budgetLeftSat: 398 }]);
   });
 });
 

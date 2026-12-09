@@ -65,10 +65,13 @@ export async function scriptedRun(
   o: { apertureUrl: string; maxSats: number; budget: Budget; buy: BuyerLike["buy"]; emit: Emit; log?: (m: string) => void },
 ): Promise<number> {
   let refused = 0;
+  const facts: string[] = [];
   for (const t of targets) {
     const url = t.startsWith("/") ? o.apertureUrl + t : t;
     try {
-      if (!(await o.buy(url, o.maxSats, o.budget)).ok) refused++;
+      const r = await o.buy(url, o.maxSats, o.budget);
+      if (r.ok) facts.push(...snapshotFacts(r.body));
+      else refused++;
     } catch (err) {
       o.log?.(`${url}: ${String(err)}`);
       refused++;
@@ -76,11 +79,18 @@ export async function scriptedRun(
   }
   o.emit({
     type: "answer",
-    text: `scripted run: ${targets.length - refused} of ${targets.length} bought`,
+    text: [`scripted run: ${targets.length - refused} of ${targets.length} bought`, ...facts].join(". "),
     spentSat: o.budget.spentSat,
     budgetLeftSat: o.budget.leftSat,
   });
   return refused;
+}
+
+/** What the snapshot says, for an answer written without a model. */
+function snapshotFacts(body: unknown): string[] {
+  const b = body as { btc_usd?: unknown; block_height?: unknown } | null;
+  if (typeof b?.btc_usd !== "number" || typeof b.block_height !== "number") return [];
+  return [`BTC/USD ${b.btc_usd.toLocaleString("en-US")} at block ${b.block_height}`];
 }
 
 export function createRuns(d: RunsDeps) {
@@ -120,7 +130,7 @@ export function createRuns(d: RunsDeps) {
       const result = await buyer.buy(d.apertureUrl + plan.path, plan.maxSats, budget);
       const text = result.ok
         ? "The purchase went through, so this case did not break anything."
-        : `Refused: ${result.reason}. The agent stopped and spent ${budget.spentSat} sat.`;
+        : `The agent refused to pay (${result.reason}) and stopped, having spent ${budget.spentSat} sat.`;
       emit({ type: "answer", text, spentSat: budget.spentSat, budgetLeftSat: budget.leftSat });
       return result;
     } catch (err) {
