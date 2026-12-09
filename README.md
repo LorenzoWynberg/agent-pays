@@ -1,10 +1,46 @@
 # agent-pays
 
-Watch an AI agent pay for an API with sats over Lightning (L402), live, on a local regtest network.
+An AI agent buys an API with real Lightning payments, and you watch every step happen, live, on a local regtest network.
 
-Built on Lightning Labs' stack: LND, Aperture and lightning-agent-tools. Regtest only: no real sats.
+![The screen: a question, the 402, the invoice, the payment through bob, the data, then a refused purchase](docs/demo.gif)
 
-## The demo
+## What it shows
+
+Ask the agent a question. It calls a paid API, gets `402 Payment Required` with a Lightning invoice, checks the invoice against its budget, pays it through a middle node, and retries with the preimage as proof. Each step is a card on the screen with one plain line saying what just happened, and the payment path shows the amount on each hop and the routing fee the middle node kept.
+
+The "break it" buttons run three real purchases the agent must refuse, and each refusal says why: a budget too small for the price, an invoice that expires sooner than the agent will accept, and an API priced above what the agent's channel can carry. The agent also refuses amountless invoices, a price over the call's limit, and paying again after a seller rejects a paid request, and it reports Aperture's 429 rate limit instead of retrying.
+
+```text
+agent  ->  alice  ->  bob  ->  carol  ->  Aperture  ->  seller
+(buyer)   (pays)   (routes)  (invoices)  (L402 paywall)  (the API)
+```
+
+Everything is regtest: a private chain, three LND nodes in a line, no real sats.
+
+```sh
+make demo        # needs Docker, Node 22 and pnpm; then open http://127.0.0.1:5173
+```
+
+## Whose is what
+
+| Lightning Labs' (used as is) | Ours (written here) |
+| --- | --- |
+| LND, the Lightning node (three of them) | The agent: budget, refusals, the payment loop (`agent/`) |
+| Aperture, the L402 paywall proxy | The screen: cards, payment path, break-it (`screen/`) |
+| lnget, their L402 client (the lab and `make e2e` run it against this network) | The seller, a small Go API behind the paywall (`seller/`) |
+| | The network wiring: channels, macaroons, prices (`network/`) |
+| | The lab and the explainer (`docs/`) |
+
+## Read next
+
+- [docs/lab.md](docs/lab.md): ten hands-on exercises, every Lightning step the demo automates done by hand.
+- [docs/explain.md](docs/explain.md): short answers to the questions this demo raises, each pointing at where to see it.
+- [docs/architecture.md](docs/architecture.md): the network, the event flow and where the macaroons live.
+- [docs/upstream.md](docs/upstream.md): what the lab found in lnget, and what has been filed.
+
+## Details
+
+### Run the demo
 
 Needs Docker, Node 22 and pnpm.
 
@@ -14,7 +50,7 @@ make demo        # the network, the agent server and the screen; open http://127
 
 Type a question and watch the agent work: it hits the 402, decodes the invoice, pays through bob hop by hop, gets the preimage, retries and gets the data, one card per step with a line saying what just happened. The payment path shows the amount on each hop and bob's fee; the side panel shows the run's budget and alice's channel balances. The break-it buttons run three real purchases the agent must refuse: a 50 sat budget against the 500 sat report, an expiry margin longer than any invoice lives, and a 250,000 sat API (`/v1/bulk`) bigger than alice's channel. Ctrl-C stops the agent and the screen; `make down` stops the network.
 
-Two things reset with `make down && make up`: Aperture reads its prices only at start, so run it once after pulling a change to `network/aperture.yaml` (such as `/v1/bulk`); and Aperture rate-limits unpaid requests (about ten in a burst, then one per five minutes), so a long session can end in a "Rate limited" card.
+Two things reset with `make down && make up`: Aperture reads its prices only at start, so run it once after pulling a change to `network/aperture.yaml` (such as `/v1/bulk`); and Aperture rate-limits unpaid requests (Aperture v0.6.4's default: ten challenges, then one about every six minutes), so a long session can end in a "Rate limited" card.
 
 Without an Anthropic key the agent skips the model and runs its scripted path (buy the snapshot, then the report) and says so on the first card. To let the model reason about the question, put a key in `agent/.env.local`:
 
@@ -22,7 +58,7 @@ Without an Anthropic key the agent skips the model and runs its scripted path (b
 echo 'ANTHROPIC_API_KEY=…' > agent/.env.local
 ```
 
-## Run the agent on its own
+### Run the agent on its own
 
 With the network up (`make up`, which writes `network/.env.local`):
 
@@ -41,7 +77,7 @@ The agent pays from alice's pay-only macaroon. Each question gets its own budget
 
 Optional settings in `agent/.env.local`: `AGENT_MODEL` (default `claude-sonnet-5-5`), `AGENT_BUDGET_SAT`, `AGENT_FEE_LIMIT_SAT` (default 10; a call's `max_sats` must cover price plus this), `AGENT_PORT` (default 8787; the screen's dev server proxies to the same port).
 
-## Checks
+### Checks
 
 - `make gate`: seller vet and tests, agent and screen typecheck and unit tests. No Docker.
-- `make e2e`: brings the network up, then checks the paywall, a scripted agent run (two payments through bob, a repeat paid from cache, alice's balance down by exactly amounts plus fees), the 250,000 sat `/v1/bulk` refused `no_route` with alice's balance unchanged, and an `lnget` payment. Needs `lnget` v1.1.0 on `PATH` or in `LNGET`. Aperture rate-limits unpaid requests (about ten in a burst, then one per five minutes); if a check reports HTTP 429, `make down && make up` restarts it.
+- `make e2e`: brings the network up, then checks the paywall, a scripted agent run (two payments through bob, a repeat paid from cache, alice's balance down by exactly amounts plus fees), the 250,000 sat `/v1/bulk` refused `no_route` with alice's balance unchanged, and an `lnget` payment. Needs `lnget` v1.1.0 on `PATH` or in `LNGET`. Aperture rate-limits unpaid requests (Aperture v0.6.4's default: ten challenges, then one about every six minutes); if a check reports HTTP 429, `make down && make up` restarts it.
