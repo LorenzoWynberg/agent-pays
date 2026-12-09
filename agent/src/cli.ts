@@ -1,5 +1,5 @@
 // Entry point.
-//   pnpm --filter agent start                 event server for the screen (needs ANTHROPIC_API_KEY)
+//   pnpm --filter agent start                 event server for the screen (scripted path without ANTHROPIC_API_KEY)
 //   pnpm --filter agent start --ask "…"       one question, events printed as JSON lines
 //   pnpm --filter agent scripted [url …]      no LLM: buy each URL in order, events as JSON lines
 // A scripted URL may be a path (`/v1/snapshot`), taken relative to APERTURE_URL.
@@ -8,31 +8,36 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Agent, fetch as undiciFetch } from "undici";
+import { aliceBalances } from "./balances.js";
 import { Budget } from "./budget.js";
 import { Buyer } from "./buyer.js";
 import { loadConfig, type Config } from "./config.js";
 import type { AgentEvent, Emit } from "./events.js";
 import { ask } from "./llm.js";
 import { LndClient, type FetchLike } from "./lnd.js";
+import { createRuns, SCRIPTED_PATHS, scriptedRun } from "./runs.js";
 import { createEventServer } from "./server.js";
 
-function lndClient(cfg: Config): LndClient {
-  // alice's REST certificate is self-signed: trust exactly that certificate.
+// alice's REST certificate is self-signed: trust exactly that certificate.
+function aliceFetch(cfg: Config): FetchLike {
   const dispatcher = new Agent({ connect: { ca: readFileSync(cfg.aliceTlsCert) } });
-  const fetch: FetchLike = (url, init) =>
-    undiciFetch(url, { ...init, dispatcher }) as unknown as Promise<Response>;
-  const macaroonHex = readFileSync(cfg.alicePayMacaroon).toString("hex");
-  return new LndClient(cfg.aliceRestUrl, macaroonHex, fetch);
+  return (url, init) => undiciFetch(url, { ...init, dispatcher }) as unknown as Promise<Response>;
 }
 
-function newBuyer(cfg: Config, lnd: LndClient, budget: Budget, emit: Emit): Buyer {
+function lndClient(cfg: Config): LndClient {
+  const macaroonHex = readFileSync(cfg.alicePayMacaroon).toString("hex");
+  return new LndClient(cfg.aliceRestUrl, macaroonHex, aliceFetch(cfg));
+}
+
+function newBuyer(cfg: Config, lnd: LndClient, o: { emit: Emit; budget?: Budget; expiryMarginMs?: number }): Buyer {
   return new Buyer({
     lnd,
     fetch: (url, init) => fetch(url, init),
-    budget,
-    emit,
+    budget: o.budget ?? new Budget(cfg.budgetSat),
+    emit: o.emit,
     feeLimitSat: cfg.feeLimitSat,
     paymentTimeoutSeconds: cfg.paymentTimeoutSeconds,
+    expiryMarginMs: o.expiryMarginMs,
   });
 }
 
@@ -40,27 +45,24 @@ const printEvent: Emit = (e: AgentEvent) => process.stdout.write(JSON.stringify(
 
 async function scripted(cfg: Config, urls: string[], maxSats: number): Promise<number> {
   const budget = new Budget(cfg.budgetSat);
-  const buyer = newBuyer(cfg, lndClient(cfg), budget, printEvent);
-  const targets = urls.length ? urls : ["/v1/snapshot", "/v1/report"];
-  let refused = 0;
-  for (const t of targets) {
-    const url = t.startsWith("/") ? cfg.apertureUrl + t : t;
-    try {
-      if (!(await buyer.buy(url, maxSats)).ok) refused++;
-    } catch (err) {
-      // The seller could not be reached before any payment; keep going so the
-      // run still ends with its answer event.
-      console.error(`${url}: ${String(err)}`);
-      refused++;
-    }
-  }
-  printEvent({
-    type: "answer",
-    text: `scripted run: ${targets.length - refused} of ${targets.length} bought`,
-    spentSat: budget.spentSat,
-    budgetLeftSat: budget.leftSat,
+  const buyer = newBuyer(cfg, lndClient(cfg), { emit: printEvent, budget });
+  const refused = await scriptedRun(urls.length ? urls : SCRIPTED_PATHS, {
+    apertureUrl: cfg.apertureUrl,
+    maxSats,
+    budget,
+    buy: (url, max) => buyer.buy(url, max),
+    emit: printEvent,
+    log: (m) => console.error(m),
   });
   return refused ? 1 : 0;
+}
+
+function balancesReader(cfg: Config) {
+  const path = cfg.aliceReadonlyMacaroon;
+  if (!path) return async () => Promise.reject(new Error("ALICE_READONLY_MACAROON is not set: run `make up`"));
+  const macaroonHex = readFileSync(path).toString("hex");
+  const fetch = aliceFetch(cfg);
+  return () => aliceBalances(cfg.aliceRestUrl, macaroonHex, fetch);
 }
 
 async function main(): Promise<number> {
@@ -77,41 +79,30 @@ async function main(): Promise<number> {
   if (!Number.isInteger(maxSats) || maxSats <= 0) throw new Error(`--max-sats must be a positive integer, got "${values["max-sats"]}"`);
   if (values.scripted) return scripted(cfg, positionals, maxSats);
 
-  const client = new Anthropic(cfg.anthropicApiKey ? { apiKey: cfg.anthropicApiKey } : {});
   const lnd = lndClient(cfg);
-  // One budget for the life of the process: the session the agent tracks.
-  const budget = new Budget(cfg.budgetSat);
-  // One buyer too, so its token cache spans runs; events go to the current run.
-  // Safe because the server allows one run at a time (409 otherwise).
-  let emitTo: Emit = printEvent;
-  const buyer = newBuyer(cfg, lnd, budget, (e) => emitTo(e));
-  const run = async (question: string, emit: Emit) => {
-    emitTo = emit;
-    try {
-      return await ask(question, {
-        client,
-        model: cfg.model,
-        apertureUrl: cfg.apertureUrl,
-        budget,
-        feeLimitSat: cfg.feeLimitSat,
-        buy: (url, maxSats) => buyer.buy(url, maxSats),
-        emit,
-      });
-    } catch (err) {
-      const text = `Run failed: ${err instanceof Error ? err.message : String(err)}`;
-      emit({ type: "answer", text, spentSat: budget.spentSat, budgetLeftSat: budget.leftSat });
-      throw err;
-    }
-  };
+  const key = cfg.anthropicApiKey;
+  const client = key ? new Anthropic({ apiKey: key }) : undefined;
+  const runs = createRuns({
+    apertureUrl: cfg.apertureUrl,
+    budgetSat: cfg.budgetSat,
+    maxSats,
+    newBuyer: (o) => newBuyer(cfg, lnd, o),
+    llm: client
+      ? (question, o) =>
+          ask(question, { client, model: cfg.model, apertureUrl: cfg.apertureUrl, feeLimitSat: cfg.feeLimitSat, ...o })
+      : undefined,
+    log: (m) => console.error(m),
+  });
 
   if (values.ask) {
-    await run(values.ask, printEvent);
+    await runs.ask(values.ask, printEvent);
     return 0;
   }
 
-  const server = createEventServer(run, (m) => console.error(m));
+  const server = createEventServer({ ...runs, balances: balancesReader(cfg) }, (m) => console.error(m));
   server.listen(cfg.port, "127.0.0.1", () => {
-    console.error(`agent: POST http://127.0.0.1:${cfg.port}/ask, events at GET /events (model ${cfg.model})`);
+    const mode = client ? `model ${cfg.model}` : "no ANTHROPIC_API_KEY: scripted path";
+    console.error(`agent: POST http://127.0.0.1:${cfg.port}/ask or /break, events at GET /events (${mode})`);
   });
   return new Promise(() => {});
 }
