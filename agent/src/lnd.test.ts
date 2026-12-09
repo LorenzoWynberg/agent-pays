@@ -95,3 +95,13 @@ describe("LndClient.sendPayment", () => {
     await expect(send(streamed([JSON.stringify({ result: { status: "IN_FLIGHT" } }) + "\n"]))).rejects.toThrow(/final status/);
   });
 });
+
+describe("LndClient.channelBalances", () => {
+  it("reads local and remote sat from LND's string-typed reply, sending the macaroon", async () => {
+    const { lnd, calls } = client(() =>
+      Response.json({ local_balance: { sat: "195827", msat: "195827000" }, remote_balance: { sat: "703" } }),
+    );
+    expect(await lnd.channelBalances()).toEqual({ localSat: 195_827, remoteSat: 703 });
+    expect(calls).toEqual([{ url: "https://alice:8080/v1/balance/channels", init: { headers: { "Grpc-Metadata-macaroon": "0201abcd" } } }]);
+  });
+});

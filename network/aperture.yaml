@@ -28,3 +28,13 @@ services:
     address: "seller:8090"
     protocol: http
     price: 500
+
+  # Priced above alice's 200,000 sat channel, so no payment can reach it: the
+  # screen's over-liquidity break-it case. Aperture answers 402 before it
+  # proxies, so the seller needs no handler.
+  - name: "bulk"
+    hostregexp: '^.*$'
+    pathregexp: '^/v1/bulk.*$'
+    address: "seller:8090"
+    protocol: http
+    price: 250000

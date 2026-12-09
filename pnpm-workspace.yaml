@@ -1,4 +1,5 @@
 packages:
   - agent
+  - screen
 allowBuilds:
   esbuild: true

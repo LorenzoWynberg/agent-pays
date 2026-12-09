@@ -1,6 +1,6 @@
 // Configuration. Read in order, later wins:
 //   network/.env.local  (written by network/up.sh: alice's REST URL, TLS cert,
-//                        pay-only macaroon, Aperture URL)
+//                        pay-only and read-only macaroons, Aperture URL)
 //   agent/.env.local    (gitignored: ANTHROPIC_API_KEY, optional overrides)
 //   the process environment.
 
@@ -14,6 +14,8 @@ export type Config = {
   aliceRestUrl: string;
   aliceTlsCert: string;
   alicePayMacaroon: string;
+  /** Read-only macaroon for alice's balances; the screen's balance panel needs it. */
+  aliceReadonlyMacaroon?: string;
   apertureUrl: string;
   anthropicApiKey?: string;
   model: string;
@@ -47,7 +49,7 @@ function readEnv(path: string): Record<string, string> {
   if (!existsSync(path)) return {};
   const vars = parseEnvFile(readFileSync(path, "utf8"));
   // Paths in an env file are relative to the file that names them.
-  for (const key of ["ALICE_TLS_CERT", "ALICE_PAY_MACAROON"]) {
+  for (const key of ["ALICE_TLS_CERT", "ALICE_PAY_MACAROON", "ALICE_READONLY_MACAROON"]) {
     const v = vars[key];
     if (v && !isAbsolute(v)) vars[key] = resolve(dirname(path), v);
   }
@@ -77,6 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, root = REPO_ROO
     aliceRestUrl: required("ALICE_REST_URL").replace(/\/$/, ""),
     aliceTlsCert: required("ALICE_TLS_CERT"),
     alicePayMacaroon: required("ALICE_PAY_MACAROON"),
+    aliceReadonlyMacaroon: vars.ALICE_READONLY_MACAROON || undefined,
     apertureUrl: required("APERTURE_URL").replace(/\/$/, ""),
     anthropicApiKey: vars.ANTHROPIC_API_KEY || undefined,
     model: vars.AGENT_MODEL || DEFAULT_MODEL,
